@@ -35,7 +35,10 @@ $ curl -s -X POST localhost:8080/api/v1/incidents/$ID/investigate -H 'Content-Ty
 
 ## Install
 
-Requires Docker with Compose v2.
+Binaries for Linux and macOS (amd64, arm64) are in
+[Releases](https://github.com/kmpoltorak/ai-network-incident-investigator/releases), and
+`ghcr.io/kmpoltorak/ai-network-incident-investigator` is an image for amd64 and arm64.
+To build and run it here, you need Docker with Compose v2:
 
 ```bash
 git clone https://github.com/kmpoltorak/ai-network-incident-investigator.git

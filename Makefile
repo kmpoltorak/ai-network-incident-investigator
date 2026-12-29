@@ -8,7 +8,10 @@ include .env
 export
 endif
 
-.PHONY: web build test test-integration test-db test-db-stop lint fmt vet run migrate-up migrate-down docker-up docker-down
+VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+PLATFORMS := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64
+
+.PHONY: release web build test test-integration test-db test-db-stop lint fmt vet run migrate-up migrate-down docker-up docker-down
 
 # Builds the React UI into internal/api/ui/dist, which the binary embeds.
 web:
@@ -59,3 +62,13 @@ docker-up:
 
 docker-down:
 	docker compose down
+
+# dist/ai-network-incident-investigator_<version>_<os>_<arch>.tar.gz (binary, README, LICENSE) and checksums.txt
+release: web
+	@set -e; for p in $(PLATFORMS); do \
+		os=$${p%/*}; arch=$${p#*/}; name=ai-network-incident-investigator_$(VERSION)_$${os}_$$arch; \
+		echo "building $$name"; mkdir -p dist/$$name; \
+		GOOS=$$os GOARCH=$$arch CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o dist/$$name/ai-network-incident-investigator ./cmd/api; \
+		cp README.md LICENSE dist/$$name/; tar -C dist -czf dist/$$name.tar.gz $$name; \
+	done
+	cd dist && (command -v sha256sum >/dev/null && sha256sum *_$(VERSION)_*.tar.gz || shasum -a 256 *_$(VERSION)_*.tar.gz) > checksums.txt
