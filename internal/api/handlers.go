@@ -39,6 +39,7 @@ func New(svc *incidents.Service, engine *investigation.Engine, ready func(contex
 	mux.HandleFunc("POST /api/v1/incidents", h.createIncident)
 	mux.HandleFunc("GET /api/v1/incidents", h.listIncidents)
 	mux.HandleFunc("GET /api/v1/incidents/{id}", h.getIncident)
+	mux.HandleFunc("DELETE /api/v1/incidents/{id}", h.deleteIncident)
 	mux.HandleFunc("POST /api/v1/incidents/{id}/investigate", h.investigate)
 	mux.HandleFunc("GET /api/v1/incidents/{id}/report", h.getReport)
 	mux.HandleFunc("GET /health", h.health)
@@ -91,6 +92,19 @@ func (h *handler) getIncident(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, inc)
+}
+
+func (h *handler) deleteIncident(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	if err := h.incidents.Delete(r.Context(), id); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	h.log.InfoContext(r.Context(), "incident deleted", "incident_id", id)
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *handler) investigate(w http.ResponseWriter, r *http.Request) {

@@ -22,6 +22,7 @@ type Repository interface {
 	GetIncident(ctx context.Context, id string) (domain.Incident, error)
 	ListIncidents(ctx context.Context, limit, offset int) ([]domain.Incident, error)
 	LatestReport(ctx context.Context, incidentID string) (domain.InvestigationRecord, error)
+	DeleteIncident(ctx context.Context, id string) error
 }
 
 // ValidationError describes invalid user input; the API maps it to 400.
@@ -84,6 +85,15 @@ func (s *Service) Get(ctx context.Context, id string) (domain.Incident, error) {
 		return inc, fmt.Errorf("incident %w", err)
 	}
 	return inc, err
+}
+
+// Delete removes an incident with all its investigations and reports.
+func (s *Service) Delete(ctx context.Context, id string) error {
+	err := s.repo.DeleteIncident(ctx, id)
+	if errors.Is(err, domain.ErrNotFound) {
+		return fmt.Errorf("incident %w", err)
+	}
+	return err
 }
 
 // List returns a page of incidents, newest first. A non-positive limit

@@ -55,6 +55,17 @@ func (s *Store) CreateIncident(ctx context.Context, in *domain.Incident) error {
 	).Scan(&in.ID, &in.Status, &in.CreatedAt, &in.UpdatedAt)
 }
 
+// DeleteIncident removes an incident and, by cascade, its investigations with
+// their evidence and reports. An investigation still running then ends with
+// domain.ErrNotFound instead of storing its result.
+func (s *Store) DeleteIncident(ctx context.Context, id string) error {
+	tag, err := s.pool.Exec(ctx, `DELETE FROM incidents WHERE id = $1`, id)
+	if err == nil && tag.RowsAffected() == 0 {
+		return domain.ErrNotFound
+	}
+	return notFound(err)
+}
+
 const incidentColumns = `id, title, description, target_host, COALESCE(target_port, 0), status, created_at, updated_at`
 
 func (s *Store) GetIncident(ctx context.Context, id string) (domain.Incident, error) {
@@ -79,12 +90,12 @@ func scanIncident(row pgx.Row) (domain.Incident, error) {
 }
 
 func (s *Store) CreateInvestigation(ctx context.Context, inv *domain.Investigation) error {
-	return s.pool.QueryRow(ctx, `
+	return notFound(s.pool.QueryRow(ctx, `
 		INSERT INTO investigations (incident_id, status, scenario)
 		VALUES ($1, $2, $3)
 		RETURNING id, started_at`,
 		inv.IncidentID, inv.Status, inv.Scenario,
-	).Scan(&inv.ID, &inv.StartedAt)
+	).Scan(&inv.ID, &inv.StartedAt))
 }
 
 // FinishInvestigation atomically stores everything an investigation produced
@@ -92,7 +103,7 @@ func (s *Store) CreateInvestigation(ctx context.Context, inv *domain.Investigati
 // report is stored.
 func (s *Store) FinishInvestigation(ctx context.Context, rec domain.InvestigationRecord) error {
 	inv := rec.Investigation
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	return notFound(pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		for _, te := range rec.ToolExecutions {
 			if _, err := tx.Exec(ctx, `
 				INSERT INTO tool_executions (id, investigation_id, tool_name, status, input, output, error, duration_ms, started_at)
@@ -133,7 +144,7 @@ func (s *Store) FinishInvestigation(ctx context.Context, rec domain.Investigatio
 			`UPDATE investigations SET status = $2, error = $3, completed_at = $4 WHERE id = $1`,
 			inv.ID, inv.Status, inv.Error, inv.CompletedAt)
 		return err
-	})
+	}))
 }
 
 // FailStaleInvestigations marks investigations still "running" after olderThan
@@ -210,10 +221,11 @@ func (s *Store) LatestReport(ctx context.Context, incidentID string) (domain.Inv
 	return rec, nil
 }
 
-// notFound maps "no rows" and malformed UUIDs to domain.ErrNotFound.
+// notFound maps "no rows", malformed UUIDs and a parent row deleted in the
+// meantime (foreign key violation) to domain.ErrNotFound.
 func notFound(err error) error {
 	var pgErr *pgconn.PgError
-	if errors.Is(err, pgx.ErrNoRows) || (errors.As(err, &pgErr) && pgErr.Code == "22P02") {
+	if errors.Is(err, pgx.ErrNoRows) || (errors.As(err, &pgErr) && (pgErr.Code == "22P02" || pgErr.Code == "23503")) {
 		return domain.ErrNotFound
 	}
 	return err

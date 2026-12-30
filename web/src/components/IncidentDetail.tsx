@@ -9,9 +9,10 @@ interface Props {
   /** Empty in real mode, where the server refuses any scenario. */
   scenarios: string[];
   onChanged: () => void;
+  onDeleted: () => void;
 }
 
-export default function IncidentDetail({ id, initialScenario, scenarios, onChanged }: Props) {
+export default function IncidentDetail({ id, initialScenario, scenarios, onChanged, onDeleted }: Props) {
   const [incident, setIncident] = useState<Incident | null>(null);
   const [record, setRecord] = useState<InvestigationRecord | null>(null);
   const [scenario, setScenario] = useState(initialScenario);
@@ -43,6 +44,16 @@ export default function IncidentDetail({ id, initialScenario, scenarios, onChang
       if (e instanceof ApiError && e.body.result) setRecord(e.body.result);
     } finally {
       setRunning(false);
+    }
+  }
+
+  async function remove() {
+    if (!window.confirm("Delete this incident with all its investigations and reports? This cannot be undone.")) return;
+    try {
+      await api.deleteIncident(id);
+      onDeleted();
+    } catch (e) {
+      setError(`Could not delete: ${(e as Error).message}`);
     }
   }
 
@@ -89,6 +100,9 @@ export default function IncidentDetail({ id, initialScenario, scenarios, onChang
           <button type="button" className="btn-primary" onClick={investigate} disabled={running}>
             {running && <span className="size-4 animate-spin rounded-full border-2 border-white/40 border-t-white" />}
             {running ? "Investigating…" : "Run investigation"}
+          </button>
+          <button type="button" className="btn-danger ml-auto" onClick={remove} disabled={running}>
+            Delete incident
           </button>
         </div>
         {running && (

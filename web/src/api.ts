@@ -78,6 +78,7 @@ export const api = {
   listIncidents: () => request<{ incidents: Incident[] }>("GET", "/api/v1/incidents?limit=100").then((r) => r.incidents),
   getIncident: (id: string) => request<Incident>("GET", `/api/v1/incidents/${id}`),
   createIncident: (body: CreateIncident) => request<Incident>("POST", "/api/v1/incidents", body),
+  deleteIncident: (id: string) => request<unknown>("DELETE", `/api/v1/incidents/${id}`),
   investigate: (id: string, scenario: string) =>
     request<InvestigationRecord>("POST", `/api/v1/incidents/${id}/investigate`, scenario ? { scenario } : {}),
   report: (id: string) => request<InvestigationRecord>("GET", `/api/v1/incidents/${id}/report`),

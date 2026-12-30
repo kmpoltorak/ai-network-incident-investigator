@@ -30,6 +30,12 @@ export default function App() {
     }
   }, []);
 
+  const closeDeleted = () => {
+    setSelectedState(null);
+    history.replaceState(null, "", location.pathname);
+    refresh();
+  };
+
   useEffect(() => {
     refresh();
     const check = () =>
@@ -84,7 +90,7 @@ export default function App() {
         </aside>
         <section className="min-w-0">
           {selected ? (
-            <IncidentDetail key={selected.id} id={selected.id} initialScenario={selected.scenario} scenarios={scenarios} onChanged={refresh} />
+            <IncidentDetail key={selected.id} id={selected.id} initialScenario={selected.scenario} scenarios={scenarios} onChanged={refresh} onDeleted={closeDeleted} />
           ) : (
             <EmptyState />
           )}

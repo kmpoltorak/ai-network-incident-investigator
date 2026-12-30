@@ -132,6 +132,62 @@ func TestFinishInvestigationAndLatestReport(t *testing.T) {
 	}
 }
 
+func TestDeleteIncident(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	inc := domain.Incident{Title: "t", TargetHost: "example.com"}
+	kept := inc
+	for _, in := range []*domain.Incident{&inc, &kept} {
+		if err := s.CreateIncident(ctx, in); err != nil {
+			t.Fatal(err)
+		}
+	}
+	record := func(incidentID string) domain.InvestigationRecord {
+		inv := domain.Investigation{IncidentID: incidentID, Status: domain.InvestigationRunning}
+		if err := s.CreateInvestigation(ctx, &inv); err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now().UTC()
+		inv.Status, inv.CompletedAt = domain.InvestigationCompleted, &now
+		te := domain.ToolExecution{ID: domain.NewID(), ToolName: "ping", Status: domain.ToolSucceeded, Input: json.RawMessage(`{}`), StartedAt: now}
+		return domain.InvestigationRecord{
+			Investigation:  inv,
+			ToolExecutions: []domain.ToolExecution{te},
+			Evidence:       []domain.Evidence{{ID: domain.NewID(), ToolExecutionID: te.ID, Source: "ping", Health: domain.Healthy, Data: json.RawMessage(`{}`)}},
+			Report:         &domain.Report{ID: domain.NewID(), Provider: "p", Analysis: domain.Analysis{Severity: domain.SeverityLow}, CreatedAt: now},
+		}
+	}
+	done, running, other := record(inc.ID), record(inc.ID), record(kept.ID)
+	for _, rec := range []domain.InvestigationRecord{done, other} {
+		if err := s.FinishInvestigation(ctx, rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := s.DeleteIncident(ctx, inc.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, table := range []string{"tool_executions", "evidence", "reports"} {
+		for rec, want := range map[*domain.InvestigationRecord]int{&done: 0, &other: 1} {
+			var n int
+			if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM `+table+` WHERE investigation_id = $1`, rec.Investigation.ID).Scan(&n); err != nil || n != want {
+				t.Errorf("%s: %d rows, want %d (%v)", table, n, want, err)
+			}
+		}
+	}
+	inv := domain.Investigation{IncidentID: inc.ID, Status: domain.InvestigationRunning}
+	for name, err := range map[string]error{
+		"second delete":              s.DeleteIncident(ctx, inc.ID),
+		"malformed ID":               s.DeleteIncident(ctx, "not-a-uuid"),
+		"finish after the delete":    s.FinishInvestigation(ctx, running),
+		"new investigation after it": s.CreateInvestigation(ctx, &inv),
+	} {
+		if !errors.Is(err, domain.ErrNotFound) {
+			t.Errorf("%s: err = %v, want ErrNotFound", name, err)
+		}
+	}
+}
+
 func TestFailStaleInvestigations(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()
