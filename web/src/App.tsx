@@ -58,7 +58,7 @@ export default function App() {
           <div className="flex items-center gap-3">
             <img src={icon} alt="" className="size-8" />
             <div>
-              <h1 className="text-sm font-semibold">Incident Investigator</h1>
+              <h1 className="text-sm font-semibold">Network Incident Investigator</h1>
               <p className="text-xs text-zinc-500">AI-assisted network triage</p>
             </div>
           </div>
