@@ -29,6 +29,15 @@ const PRESETS: Record<string, { label: string; incident: CreateIncident }> = {
       target_port: 5432,
     },
   },
+  app_failure: {
+    label: "App",
+    incident: {
+      title: "Customers get an error page in the shop",
+      description: "Since the 14:00 deployment the shop shows an error page. Other sites on the host work.",
+      target_host: "shop.example.com",
+      target_port: 443,
+    },
+  },
 };
 
 const empty = { title: "", description: "", target_host: "", target_port: "" };

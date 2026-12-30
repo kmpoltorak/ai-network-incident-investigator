@@ -9,7 +9,7 @@ import (
 )
 
 // Scenarios supported by simulation mode.
-var Scenarios = []string{"healthy", "packet_loss", "dns_failure", "tcp_failure", "high_latency"}
+var Scenarios = []string{"healthy", "packet_loss", "dns_failure", "tcp_failure", "app_failure", "high_latency"}
 
 // simulatedTool returns fixed, realistic results for a scenario. It uses the
 // same result types as the real tools, so consumers cannot tell them apart.
@@ -32,8 +32,12 @@ func (s simulatedTool) Run(ctx context.Context, t Target) (Result, error) {
 		return simulateDNS(s.scenario, t), nil
 	case Ping:
 		return simulatePing(s.scenario, t), nil
+	case Route:
+		return simulateRoute(t), nil
 	case TCP:
 		return simulateTCP(s.scenario, t), nil
+	case L7:
+		return simulateL7(s.scenario, t), nil
 	}
 	return Result{}, fmt.Errorf("no simulation for tool %q", s.name)
 }
@@ -56,6 +60,10 @@ func simulatePing(scenario string, t Target) Result {
 	return r.result()
 }
 
+func simulateRoute(t Target) Result {
+	return RouteResult{Target: t.Host, Hops: []string{"192.0.2.1", "198.51.100.9", silent, "10.20.30.40"}, Reached: true}.result()
+}
+
 func simulateTCP(scenario string, t Target) Result {
 	r := TCPResult{Host: t.Host, Port: t.Port, Reachable: true, LatencyMs: 14.1}
 	switch scenario {
@@ -66,6 +74,20 @@ func simulateTCP(scenario string, t Target) Result {
 	case "tcp_failure":
 		r.Reachable, r.LatencyMs = false, 0.8
 		r.Error = fmt.Sprintf("dial tcp %s:%d: connect: connection refused", t.Host, t.Port)
+	}
+	return r.result()
+}
+
+// simulateL7 answers as a web service, whatever the port.
+func simulateL7(scenario string, t Target) Result {
+	r := L7Result{Host: t.Host, Port: t.Port, Protocol: "HTTPS", Answer: "200 OK", HTTPStatus: 200, TLSVersion: "TLS 1.3", ResponseMs: 38.2}
+	switch scenario {
+	case "packet_loss":
+		r.ResponseMs = 164.9
+	case "app_failure":
+		r.Answer, r.HTTPStatus = "503 Service Unavailable", 503
+	case "high_latency":
+		r.ResponseMs = 1190.4
 	}
 	return r.result()
 }
@@ -98,7 +120,7 @@ func (b Toolbox) Tools(scenario string) (map[string]Tool, string, error) {
 		if scenario != "" {
 			return nil, "", fmt.Errorf("scenario %q requires simulation mode", scenario)
 		}
-		return map[string]Tool{DNS: DNSTool{}, Ping: PingTool{Count: 4}, TCP: TCPTool{}}, "", nil
+		return map[string]Tool{DNS: DNSTool{}, Ping: PingTool{Count: 4}, Route: RouteTool{}, TCP: TCPTool{}, L7: L7Tool{}}, "", nil
 	}
 	if scenario == "" {
 		scenario = b.defaultScenario
@@ -107,7 +129,7 @@ func (b Toolbox) Tools(scenario string) (map[string]Tool, string, error) {
 		return nil, "", fmt.Errorf("unknown simulation scenario %q (valid: %v)", scenario, Scenarios)
 	}
 	tools := map[string]Tool{}
-	for _, name := range []string{DNS, Ping, TCP} {
+	for _, name := range []string{DNS, Ping, Route, TCP, L7} {
 		tools[name] = simulatedTool{name: name, scenario: scenario}
 	}
 	return tools, scenario, nil

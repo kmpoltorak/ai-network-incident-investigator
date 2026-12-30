@@ -52,10 +52,12 @@ func TestIntegrationSampleIncidents(t *testing.T) {
 	srv := newIntegrationServer(t, llm.RulesProvider{})
 	samples := []struct {
 		file, scenario, keyword string
+		evidence                int
 	}{
-		{"packet_loss.json", "packet_loss", "packet loss"},
-		{"dns_failure.json", "dns_failure", "dns"},
-		{"tcp_failure.json", "tcp_failure", "tcp"},
+		{"packet_loss.json", "packet_loss", "packet loss", 5},
+		{"dns_failure.json", "dns_failure", "dns", 5},
+		{"tcp_failure.json", "tcp_failure", "tcp", 4},
+		{"app_failure.json", "app_failure", "http 503", 5},
 	}
 	for _, s := range samples {
 		t.Run(s.scenario, func(t *testing.T) {
@@ -83,8 +85,8 @@ func TestIntegrationSampleIncidents(t *testing.T) {
 			if !strings.Contains(strings.ToLower(rootCause), s.keyword) {
 				t.Fatalf("root cause %q does not mention %q", rootCause, s.keyword)
 			}
-			if n := len(out["evidence"].([]any)); n != 3 {
-				t.Fatalf("stored evidence = %d, want 3", n)
+			if n := len(out["evidence"].([]any)); n != s.evidence {
+				t.Fatalf("stored evidence = %d, want %d", n, s.evidence)
 			}
 			if _, inc := do(t, "GET", srv.URL+"/api/v1/incidents/"+id, ""); inc["status"] != "analyzed" {
 				t.Fatalf("incident status = %v", inc["status"])

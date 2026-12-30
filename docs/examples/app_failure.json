@@ -1,0 +1,6 @@
+{
+  "title": "Customers get an error page in the shop",
+  "description": "Since the 14:00 deployment the shop shows an error page. The host answers ping and other sites on it work.",
+  "target_host": "shop.example.com",
+  "target_port": 443
+}

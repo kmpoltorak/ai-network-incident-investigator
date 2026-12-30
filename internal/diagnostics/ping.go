@@ -48,10 +48,24 @@ func (p PingTool) Run(ctx context.Context, t Target) (Result, error) {
 	// One packet a second, then 2 s for the last reply. Left alone, ping waits
 	// 10 s more for a host that never answers, past the engine's tool timeout,
 	// and the host counts as "not checked" instead of down.
-	pingCtx, cancel := context.WithTimeout(ctx, time.Duration(count+1)*time.Second)
+	out, err := ping(ctx, time.Duration(count+1)*time.Second, "-n", "-c", strconv.Itoa(count), "--", t.Host)
+	if err != nil {
+		return Result{}, err
+	}
+	r, err := parsePing(out)
+	if err != nil {
+		return Result{}, fmt.Errorf("ping %s: %w: %s", t.Host, err, truncate(strings.TrimSpace(out), 200))
+	}
+	r.Target = t.Host
+	return r.result(), nil
+}
+
+// ping returns the output of the system ping, interrupted after wait.
+func ping(ctx context.Context, wait time.Duration, args ...string) (string, error) {
+	pingCtx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
-	// #nosec G204 -- host passed Target.Validate (hostname/IP only), argv is fixed, no shell.
-	cmd := exec.CommandContext(pingCtx, "ping", "-n", "-c", strconv.Itoa(count), "--", t.Host)
+	// #nosec G204 -- the host passed Target.Validate (hostname/IP only), the other arguments are fixed, no shell.
+	cmd := exec.CommandContext(pingCtx, "ping", args...)
 	// An interrupted ping still prints its statistics, a killed one does not.
 	cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
 	cmd.WaitDelay = time.Second
@@ -59,17 +73,12 @@ func (p PingTool) Run(ctx context.Context, t Target) (Result, error) {
 	// ping exits non-zero on packet loss; the output is still meaningful.
 	var exitErr *exec.ExitError
 	if err != nil && !errors.As(err, &exitErr) && !errors.Is(err, context.DeadlineExceeded) {
-		return Result{}, fmt.Errorf("run ping: %w", err)
+		return "", fmt.Errorf("run ping: %w", err)
 	}
 	if ctx.Err() != nil {
-		return Result{}, fmt.Errorf("ping: %w", ctx.Err())
+		return "", fmt.Errorf("ping: %w", ctx.Err())
 	}
-	r, perr := parsePing(string(out))
-	if perr != nil {
-		return Result{}, fmt.Errorf("ping %s: %w: %s", t.Host, perr, truncate(strings.TrimSpace(string(out)), 200))
-	}
-	r.Target = t.Host
-	return r.result(), nil
+	return string(out), nil
 }
 
 var (

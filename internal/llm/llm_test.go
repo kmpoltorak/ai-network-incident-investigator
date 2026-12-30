@@ -227,6 +227,21 @@ func TestRulesProvider(t *testing.T) {
 			"High network latency", domain.SeverityMedium},
 		{"healthy", []domain.Evidence{ev("dns", domain.Healthy, ""), ev("ping", domain.Healthy, "")},
 			"No network-layer fault detected", domain.SeverityLow},
+		{"service error", []domain.Evidence{ev("ping", domain.Healthy, ""), ev("tcp", domain.Healthy, ""), ev("l7", domain.Down, `{"http_status":503}`)},
+			"Application error: HTTP 503", domain.SeverityHigh},
+		{"service silent", []domain.Evidence{ev("ping", domain.Healthy, ""), ev("tcp", domain.Healthy, ""), ev("l7", domain.Down, `{"error":"no answer in 8s"}`)},
+			"Service does not answer on an open port", domain.SeverityHigh},
+		// Neither filtered ICMP nor some packet loss explains an HTTP error.
+		{"service error, icmp filtered", []domain.Evidence{ev("ping", domain.Down, `{"packet_loss_percent":100}`), ev("tcp", domain.Healthy, ""), ev("l7", domain.Down, `{"http_status":502}`)},
+			"Application error: HTTP 502", domain.SeverityHigh},
+		{"service error, packet loss", []domain.Evidence{ev("ping", domain.Degraded, `{"packet_loss_percent":25}`), ev("tcp", domain.Healthy, ""), ev("l7", domain.Down, `{"http_status":500}`)},
+			"Application error: HTTP 500", domain.SeverityHigh},
+		{"bad certificate", []domain.Evidence{ev("ping", domain.Down, `{"packet_loss_percent":100}`), ev("tcp", domain.Healthy, ""), ev("l7", domain.Degraded, `{"http_status":200,"certificate_error":"expired"}`)},
+			"TLS certificate not accepted", domain.SeverityMedium},
+		{"bad certificate, packet loss", []domain.Evidence{ev("ping", domain.Degraded, `{"packet_loss_percent":18}`), ev("tcp", domain.Healthy, ""), ev("l7", domain.Degraded, `{"http_status":200,"certificate_error":"expired"}`)},
+			"Packet loss on the network path", domain.SeverityHigh},
+		{"icmp filtered, service answers", []domain.Evidence{ev("ping", domain.Down, `{"packet_loss_percent":100}`), ev("tcp", domain.Healthy, ""), ev("l7", domain.Healthy, `{"http_status":200}`)},
+			"ICMP filtered; no connectivity fault detected", domain.SeverityLow},
 		// Slow but working TCP proves the host is reachable.
 		{"icmp filtered, slow tcp", []domain.Evidence{ev("ping", domain.Down, `{"packet_loss_percent":100}`), ev("tcp", domain.Degraded, "")},
 			"ICMP filtered; no connectivity fault detected", domain.SeverityLow},
@@ -257,6 +272,12 @@ func TestRulesProvider(t *testing.T) {
 				t.Fatalf("rules output fails validation: %v", err)
 			}
 		})
+	}
+	// A host that does not answer: the report says how far the path goes.
+	a, err := RulesProvider{}.AnalyzeIncident(context.Background(), AnalysisInput{Evidence: []domain.Evidence{
+		ev("ping", domain.Down, ""), {Source: "route", Health: domain.Down, Summary: "last answer from hop 3"}, ev("tcp", domain.Down, "")}})
+	if err != nil || !strings.Contains(a.Summary, "last answer from hop 3") {
+		t.Fatalf("got %q, %v", a.Summary, err)
 	}
 	if _, err := (RulesProvider{}).AnalyzeIncident(context.Background(), AnalysisInput{}); err == nil {
 		t.Fatal("no-evidence input accepted")

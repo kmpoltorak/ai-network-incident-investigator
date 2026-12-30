@@ -273,7 +273,7 @@ func TestAnalysisFailureReturns502WithEvidence(t *testing.T) {
 		t.Fatalf("status = %d", resp.StatusCode)
 	}
 	result := out["result"].(map[string]any)
-	if out["error"].(map[string]any)["code"] != "analysis_failed" || len(result["evidence"].([]any)) != 3 || result["report"] != nil {
+	if out["error"].(map[string]any)["code"] != "analysis_failed" || len(result["evidence"].([]any)) != 5 || result["report"] != nil {
 		t.Fatalf("body = %v", out)
 	}
 }

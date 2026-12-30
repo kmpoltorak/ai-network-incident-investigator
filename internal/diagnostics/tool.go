@@ -12,9 +12,11 @@ import (
 
 // Tool names form the complete allowlist.
 const (
-	DNS  = "dns"
-	Ping = "ping"
-	TCP  = "tcp"
+	DNS   = "dns"
+	Ping  = "ping"
+	Route = "route"
+	TCP   = "tcp"
+	L7    = "l7"
 )
 
 type Target struct {

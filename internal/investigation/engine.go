@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/kmpoltorak/ai-network-incident-investigator/internal/diagnostics"
@@ -126,6 +127,9 @@ func (e *Engine) Investigate(ctx context.Context, incidentID string, opts Option
 
 	target := diagnostics.Target{Host: inc.TargetHost, Port: inc.TargetPort}
 	for _, name := range plan(inc) {
+		if name == diagnostics.L7 && slices.ContainsFunc(rec.Evidence, portClosed) {
+			continue // no connection, so no service to talk to
+		}
 		tool, ok := tools[name]
 		if !ok {
 			tool = unavailableTool(name)
@@ -176,11 +180,15 @@ func plan(inc domain.Incident) []string {
 	if !domain.IsIP(inc.TargetHost) {
 		steps = append(steps, diagnostics.DNS)
 	}
-	steps = append(steps, diagnostics.Ping)
+	steps = append(steps, diagnostics.Ping, diagnostics.Route)
 	if inc.TargetPort > 0 {
-		steps = append(steps, diagnostics.TCP)
+		steps = append(steps, diagnostics.TCP, diagnostics.L7)
 	}
 	return steps
+}
+
+func portClosed(ev domain.Evidence) bool {
+	return ev.Source == diagnostics.TCP && ev.Health == domain.Down
 }
 
 func (e *Engine) runTool(ctx context.Context, log *slog.Logger, tool diagnostics.Tool, target diagnostics.Target) (domain.ToolExecution, *domain.Evidence) {
@@ -259,7 +267,7 @@ func initMetrics(provider string) {
 	for _, s := range []domain.InvestigationStatus{domain.InvestigationCompleted, domain.InvestigationFailed} {
 		observability.InvestigationsTotal.WithLabelValues(string(s))
 	}
-	for _, tool := range []string{diagnostics.DNS, diagnostics.Ping, diagnostics.TCP} {
+	for _, tool := range []string{diagnostics.DNS, diagnostics.Ping, diagnostics.Route, diagnostics.TCP, diagnostics.L7} {
 		observability.ToolFailuresTotal.WithLabelValues(tool)
 		for _, h := range []domain.Health{domain.Healthy, domain.Degraded, domain.Down} {
 			observability.ToolExecutionsTotal.WithLabelValues(tool, string(h))

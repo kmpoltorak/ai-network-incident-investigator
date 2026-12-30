@@ -14,6 +14,9 @@ const healthStyle: Record<Health | "failed", string> = {
   failed: "text-red-600 dark:text-red-400",
 };
 
+/** OSI layers. DNS comes first although it is layer 7: without an address there is no path. */
+const layer: Record<string, string> = { dns: "L7", ping: "L3", route: "L3", tcp: "L4", l7: "L5–L7" };
+
 export default function Report({ record }: { record: InvestigationRecord }) {
   const a = record.report?.analysis;
   const evidenceByExec = new Map((record.evidence ?? []).map((e) => [e.tool_execution_id, e]));
@@ -82,7 +85,8 @@ export default function Report({ record }: { record: InvestigationRecord }) {
           <table className="w-full text-left text-sm">
             <thead className="text-xs text-zinc-500">
               <tr className="border-b border-zinc-200 dark:border-zinc-800">
-                <th className="py-2 pr-4 font-medium">Tool</th>
+                <th className="py-2 pr-4 font-medium">Layer</th>
+                <th className="py-2 pr-4 font-medium">Check</th>
                 <th className="py-2 pr-4 font-medium">Result</th>
                 <th className="py-2 pr-4 font-medium">Observation</th>
                 <th className="py-2 text-right font-medium">Duration</th>
@@ -94,6 +98,7 @@ export default function Report({ record }: { record: InvestigationRecord }) {
                 const health = ev?.health ?? "failed";
                 return (
                   <tr key={te.id} className="border-b border-zinc-100 align-top last:border-0 dark:border-zinc-800/60">
+                    <td className="py-2.5 pr-4 text-xs whitespace-nowrap text-zinc-500">{layer[te.tool_name]}</td>
                     <td className="py-2.5 pr-4 font-mono text-xs">{te.tool_name}</td>
                     <td className={`py-2.5 pr-4 text-xs font-semibold whitespace-nowrap ${healthStyle[health]}`}>
                       <span className="mr-1.5 inline-block size-2 rounded-full bg-current" />
