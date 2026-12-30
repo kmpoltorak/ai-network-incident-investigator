@@ -9,6 +9,7 @@ export default defineConfig({
   build: {
     outDir: "../internal/api/ui/dist",
     emptyOutDir: true,
+    assetsInlineLimit: 0, // the Content-Security-Policy refuses data: URLs
   },
   server: {
     proxy: {
