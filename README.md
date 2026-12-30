@@ -114,6 +114,7 @@ temperature 0 with the prompt in
 | POST | `/api/v1/incidents` | 201 + `Location` | 400, 413 |
 | GET | `/api/v1/incidents?limit=&offset=` (limit ≤ 100, newest first) | 200 | 400 |
 | GET | `/api/v1/incidents/{id}` | 200 | 400, 404 |
+| DELETE | `/api/v1/incidents/{id}` (with its investigations and reports, no undo) | 204 | 400, 404 |
 | POST | `/api/v1/incidents/{id}/investigate` (body optional) | 201 | 400, 404, 429, 502 |
 | GET | `/api/v1/incidents/{id}/report` (latest completed) | 200 | 404 |
 | GET | `/health`, `/ready` (database ping, `scenarios` the server accepts), `/metrics` | 200 | 503 (`/ready`) |

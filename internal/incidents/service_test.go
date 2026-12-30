@@ -36,6 +36,7 @@ func (f *fakeRepo) ListIncidents(_ context.Context, limit, _ int) ([]domain.Inci
 func (f *fakeRepo) LatestReport(context.Context, string) (domain.InvestigationRecord, error) {
 	return domain.InvestigationRecord{}, domain.ErrNotFound
 }
+func (*fakeRepo) DeleteIncident(context.Context, string) error { return nil }
 
 func newService() (*Service, *fakeRepo) {
 	repo := &fakeRepo{incidents: map[string]domain.Incident{}}

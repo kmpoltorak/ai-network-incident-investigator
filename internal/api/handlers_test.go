@@ -66,6 +66,17 @@ func (m *memStore) LatestReport(_ context.Context, id string) (domain.Investigat
 	return domain.InvestigationRecord{}, domain.ErrNotFound
 }
 
+func (m *memStore) DeleteIncident(_ context.Context, id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.incidents[id]; !ok {
+		return domain.ErrNotFound
+	}
+	delete(m.incidents, id)
+	delete(m.reports, id)
+	return nil
+}
+
 func (m *memStore) CreateInvestigation(_ context.Context, inv *domain.Investigation) error {
 	inv.ID = domain.NewID()
 	return nil
@@ -173,6 +184,19 @@ func TestIncidentLifecycle(t *testing.T) {
 	}
 }
 
+func TestDeleteIncident(t *testing.T) {
+	srv := newServer(t, llm.RulesProvider{}, nil)
+	id, other := createIncident(t, srv, 5432), createIncident(t, srv, 443)
+	if resp, out := do(t, "DELETE", srv.URL+"/api/v1/incidents/"+id, ""); resp.StatusCode != http.StatusNoContent || out != nil {
+		t.Fatalf("delete: %d %v", resp.StatusCode, out)
+	}
+	for path, want := range map[string]int{id: 404, id + "/report": 404, other: 200} {
+		if resp, _ := do(t, "GET", srv.URL+"/api/v1/incidents/"+path, ""); resp.StatusCode != want {
+			t.Errorf("GET %s after the delete: %d, want %d", path, resp.StatusCode, want)
+		}
+	}
+}
+
 func TestErrorResponses(t *testing.T) {
 	srv := newServer(t, llm.RulesProvider{}, nil)
 	id := createIncident(t, srv, 0)
@@ -194,6 +218,8 @@ func TestErrorResponses(t *testing.T) {
 		{"non uuid id", "GET", "/api/v1/incidents/123", "", 400, "validation_failed"},
 		{"unknown incident", "GET", "/api/v1/incidents/" + missing, "", 404, "not_found"},
 		{"investigate unknown", "POST", "/api/v1/incidents/" + missing + "/investigate", "", 404, "not_found"},
+		{"delete non uuid id", "DELETE", "/api/v1/incidents/123", "", 400, "validation_failed"},
+		{"delete unknown", "DELETE", "/api/v1/incidents/" + missing, "", 404, "not_found"},
 		{"bad scenario", "POST", "/api/v1/incidents/" + id + "/investigate", `{"scenario":"nope"}`, 400, "validation_failed"},
 	}
 	for _, tt := range tests {
