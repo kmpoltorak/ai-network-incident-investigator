@@ -81,7 +81,6 @@ export const api = {
   investigate: (id: string, scenario: string) =>
     request<InvestigationRecord>("POST", `/api/v1/incidents/${id}/investigate`, scenario ? { scenario } : {}),
   report: (id: string) => request<InvestigationRecord>("GET", `/api/v1/incidents/${id}/report`),
-  ready: () => request<{ status: string }>("GET", "/ready"),
+  /** scenarios is empty when the server probes the real network. */
+  ready: () => request<{ status: string; scenarios: string[] }>("GET", "/ready"),
 };
-
-export const SCENARIOS = ["healthy", "packet_loss", "dns_failure", "tcp_failure", "high_latency"] as const;

@@ -23,7 +23,7 @@ export default function IncidentList({ incidents, error, selectedId, onSelect, o
         </button>
       </div>
       {error && <p className="text-sm text-red-600">Could not load incidents: {error}</p>}
-      {!error && incidents.length === 0 && <p className="text-sm text-zinc-500">No incidents yet. Create one or load a sample.</p>}
+      {!error && incidents.length === 0 && <p className="text-sm text-zinc-500">No incidents yet.</p>}
       <ul className="-mx-2 flex max-h-[52vh] flex-col gap-1 overflow-auto">
         {incidents.map((inc) => (
           <li key={inc.id}>

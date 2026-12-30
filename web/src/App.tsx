@@ -19,6 +19,7 @@ export default function App() {
     history.replaceState(null, "", `?incident=${encodeURIComponent(sel.id)}`);
   };
   const [ready, setReady] = useState<boolean | null>(null);
+  const [scenarios, setScenarios] = useState<string[]>([]);
 
   const refresh = useCallback(async () => {
     try {
@@ -31,7 +32,14 @@ export default function App() {
 
   useEffect(() => {
     refresh();
-    const check = () => api.ready().then(() => setReady(true), () => setReady(false));
+    const check = () =>
+      api.ready().then(
+        (r) => {
+          setReady(true);
+          setScenarios(r.scenarios);
+        },
+        () => setReady(false),
+      );
     check();
     const t = setInterval(check, 30_000);
     return () => clearInterval(t);
@@ -60,6 +68,7 @@ export default function App() {
       <main className="mx-auto grid max-w-7xl gap-5 px-6 py-6 lg:grid-cols-[360px_1fr]">
         <aside className="flex min-w-0 flex-col gap-5">
           <CreateIncidentForm
+            samples={scenarios.length > 0}
             onCreated={(inc, scenario) => {
               setSelected({ id: inc.id, scenario });
               refresh();
@@ -75,7 +84,7 @@ export default function App() {
         </aside>
         <section className="min-w-0">
           {selected ? (
-            <IncidentDetail key={selected.id} id={selected.id} initialScenario={selected.scenario} onChanged={refresh} />
+            <IncidentDetail key={selected.id} id={selected.id} initialScenario={selected.scenario} scenarios={scenarios} onChanged={refresh} />
           ) : (
             <EmptyState />
           )}

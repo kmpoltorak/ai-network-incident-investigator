@@ -100,6 +100,7 @@ func (f failingTool) Run(context.Context, diagnostics.Target) (diagnostics.Resul
 type staticToolbox map[string]diagnostics.Tool
 
 func (s staticToolbox) Tools(string) (map[string]diagnostics.Tool, string, error) { return s, "", nil }
+func (s staticToolbox) Scenarios() []string                                       { return []string{} }
 
 var incident = domain.Incident{ID: "inc-1", Title: "Warehouse WAW-01 has intermittent connectivity",
 	TargetHost: "gw.waw01.example.net", TargetPort: 443}

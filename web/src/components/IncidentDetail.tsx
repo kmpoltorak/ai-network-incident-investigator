@@ -1,15 +1,17 @@
 import { useEffect, useState } from "react";
-import { api, ApiError, SCENARIOS, type Incident, type InvestigationRecord } from "../api";
+import { api, ApiError, type Incident, type InvestigationRecord } from "../api";
 import { target } from "../format";
 import Report from "./Report";
 
 interface Props {
   id: string;
   initialScenario: string;
+  /** Empty in real mode, where the server refuses any scenario. */
+  scenarios: string[];
   onChanged: () => void;
 }
 
-export default function IncidentDetail({ id, initialScenario, onChanged }: Props) {
+export default function IncidentDetail({ id, initialScenario, scenarios, onChanged }: Props) {
   const [incident, setIncident] = useState<Incident | null>(null);
   const [record, setRecord] = useState<InvestigationRecord | null>(null);
   const [scenario, setScenario] = useState(initialScenario);
@@ -71,22 +73,23 @@ export default function IncidentDetail({ id, initialScenario, onChanged }: Props
         {incident.description && <p className="mt-3 whitespace-pre-wrap text-sm text-zinc-700 dark:text-zinc-300">{incident.description}</p>}
 
         <div className="mt-5 flex flex-wrap items-end gap-3">
-          <label className="label w-44">
-            Scenario
-            <select className="field" value={scenario} onChange={(e) => setScenario(e.target.value)}>
-              <option value="">Default</option>
-              {SCENARIOS.map((s) => (
-                <option key={s} value={s}>
-                  {s}
-                </option>
-              ))}
-            </select>
-          </label>
+          {scenarios.length > 0 && (
+            <label className="label w-44">
+              Simulation scenario
+              <select className="field" value={scenario} onChange={(e) => setScenario(e.target.value)}>
+                <option value="">Default</option>
+                {scenarios.map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <button type="button" className="btn-primary" onClick={investigate} disabled={running}>
             {running && <span className="size-4 animate-spin rounded-full border-2 border-white/40 border-t-white" />}
             {running ? "Investigating…" : "Run investigation"}
           </button>
-          <span className="pb-2 text-xs text-zinc-500">Scenarios apply in simulation mode only.</span>
         </div>
         {running && (
           <p className="mt-3 text-sm text-zinc-500">Running diagnostics and analysis. With a local LLM this can take a minute.</p>

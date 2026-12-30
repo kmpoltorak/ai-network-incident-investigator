@@ -33,7 +33,13 @@ const PRESETS: Record<string, { label: string; incident: CreateIncident }> = {
 
 const empty = { title: "", description: "", target_host: "", target_port: "" };
 
-export default function CreateIncidentForm({ onCreated }: { onCreated: (inc: Incident, scenario: string) => void }) {
+interface Props {
+  /** Samples name made-up hosts, so they are offered in simulation mode only. */
+  samples: boolean;
+  onCreated: (inc: Incident, scenario: string) => void;
+}
+
+export default function CreateIncidentForm({ samples, onCreated }: Props) {
   const [form, setForm] = useState(empty);
   const [preset, setPreset] = useState("");
   const [error, setError] = useState("");
@@ -66,22 +72,24 @@ export default function CreateIncidentForm({ onCreated }: { onCreated: (inc: Inc
     <div className="card">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-sm font-semibold">New incident</h2>
-        <div className="flex gap-1.5" role="group" aria-label="Sample incidents">
-          {Object.entries(PRESETS).map(([key, p]) => (
-            <button
-              key={key}
-              type="button"
-              onClick={() => {
-                const i = p.incident;
-                setForm({ title: i.title, description: i.description, target_host: i.target_host, target_port: String(i.target_port ?? "") });
-                setPreset(key);
-              }}
-              className="rounded-full border border-zinc-200 px-2.5 py-0.5 text-xs hover:border-indigo-500 dark:border-zinc-700"
-            >
-              {p.label}
-            </button>
-          ))}
-        </div>
+        {samples && (
+          <div className="flex gap-1.5" role="group" aria-label="Sample incidents">
+            {Object.entries(PRESETS).map(([key, p]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => {
+                  const i = p.incident;
+                  setForm({ title: i.title, description: i.description, target_host: i.target_host, target_port: String(i.target_port ?? "") });
+                  setPreset(key);
+                }}
+                className="rounded-full border border-zinc-200 px-2.5 py-0.5 text-xs hover:border-indigo-500 dark:border-zinc-700"
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
       <form onSubmit={submit} className="flex flex-col gap-3" noValidate>
         <label className="label">

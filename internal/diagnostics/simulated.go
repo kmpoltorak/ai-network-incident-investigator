@@ -83,6 +83,14 @@ func NewToolbox(simulated bool, defaultScenario string) (Toolbox, error) {
 	return Toolbox{simulated: simulated, defaultScenario: defaultScenario}, nil
 }
 
+// Scenarios lists what a caller may request: nothing in real mode.
+func (b Toolbox) Scenarios() []string {
+	if !b.simulated {
+		return []string{}
+	}
+	return Scenarios
+}
+
 // Tools returns the tool set keyed by name and the effective scenario ("" in
 // real mode). Requesting a scenario outside simulation mode is an error.
 func (b Toolbox) Tools(scenario string) (map[string]Tool, string, error) {
