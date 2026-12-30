@@ -66,18 +66,28 @@ func TestPingToolLoopback(t *testing.T) {
 	}
 }
 
-// A host that never answers keeps ping waiting for longer than the engine lets
-// a tool run. The tool must end it in time and report the host as down.
-func TestPingToolSilentHost(t *testing.T) {
+// fakePing puts a shell script in place of the system ping.
+func fakePing(t *testing.T, script string) {
+	t.Helper()
 	dir := t.TempDir()
-	fake := `#!/bin/sh
-trap 'echo "1 packets transmitted, 0 received, 100% packet loss, time 0ms"; exit 1' INT
-while :; do sleep 0.1; done
-`
-	if err := os.WriteFile(filepath.Join(dir, "ping"), []byte(fake), 0o700); err != nil { // #nosec G306 -- must be executable
+	path := filepath.Join(dir, "ping")
+	if err := os.WriteFile(path, []byte("#!/bin/sh\n[ $# = 0 ] && exit\n"+script), 0o700); err != nil { // #nosec G306 -- must be executable
+		t.Fatal(err)
+	}
+	// macOS inspects a new executable on its first run, for seconds on a busy machine.
+	if err := exec.Command(path).Run(); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+// A host that never answers keeps ping waiting for longer than the engine lets
+// a tool run. The tool must end it in time and report the host as down.
+func TestPingToolSilentHost(t *testing.T) {
+	fakePing(t, `
+trap 'echo "1 packets transmitted, 0 received, 100% packet loss, time 0ms"; exit 1' INT
+while :; do sleep 0.1; done
+`)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	res, err := PingTool{Count: 1}.Run(ctx, Target{Host: "192.0.2.1"})
@@ -90,7 +100,7 @@ while :; do sleep 0.1; done
 }
 
 func TestToolsRejectInvalidTargets(t *testing.T) {
-	for _, tool := range []Tool{PingTool{}, DNSTool{}, TCPTool{}, simulatedTool{name: Ping, scenario: "healthy"}} {
+	for _, tool := range []Tool{PingTool{}, DNSTool{}, RouteTool{}, TCPTool{}, L7Tool{}, simulatedTool{name: Ping, scenario: "healthy"}} {
 		if _, err := tool.Run(context.Background(), Target{Host: "-c 1000 x", Port: 80}); err == nil {
 			t.Errorf("%s accepted an invalid host", tool.Name())
 		}
@@ -137,12 +147,13 @@ func TestTCPTool(t *testing.T) {
 }
 
 func TestSimulationScenarios(t *testing.T) {
-	want := map[string][3]domain.Health{ // dns, ping, tcp
-		"healthy":      {domain.Healthy, domain.Healthy, domain.Healthy},
-		"packet_loss":  {domain.Healthy, domain.Degraded, domain.Healthy},
-		"dns_failure":  {domain.Down, domain.Healthy, domain.Healthy},
-		"tcp_failure":  {domain.Healthy, domain.Healthy, domain.Down},
-		"high_latency": {domain.Healthy, domain.Degraded, domain.Degraded},
+	want := map[string][5]domain.Health{ // dns, ping, route, tcp, l7
+		"healthy":      {domain.Healthy, domain.Healthy, domain.Healthy, domain.Healthy, domain.Healthy},
+		"packet_loss":  {domain.Healthy, domain.Degraded, domain.Healthy, domain.Healthy, domain.Healthy},
+		"dns_failure":  {domain.Down, domain.Healthy, domain.Healthy, domain.Healthy, domain.Healthy},
+		"tcp_failure":  {domain.Healthy, domain.Healthy, domain.Healthy, domain.Down, domain.Healthy}, // the engine skips l7 here
+		"app_failure":  {domain.Healthy, domain.Healthy, domain.Healthy, domain.Healthy, domain.Down},
+		"high_latency": {domain.Healthy, domain.Degraded, domain.Healthy, domain.Degraded, domain.Healthy},
 	}
 	box, err := NewToolbox(true, "healthy")
 	if err != nil {
@@ -155,7 +166,7 @@ func TestSimulationScenarios(t *testing.T) {
 			if err != nil || effective != scenario {
 				t.Fatalf("Tools(%q): %v", scenario, err)
 			}
-			for i, name := range []string{DNS, Ping, TCP} {
+			for i, name := range []string{DNS, Ping, Route, TCP, L7} {
 				first, err := tools[name].Run(context.Background(), target)
 				if err != nil {
 					t.Fatal(err)
@@ -202,7 +213,7 @@ func TestToolbox(t *testing.T) {
 
 	live, _ := NewToolbox(false, "")
 	tools, s, err := live.Tools("")
-	if err != nil || s != "" || len(tools) != 3 {
+	if err != nil || s != "" || len(tools) != 5 {
 		t.Fatalf("real toolbox: %v %q %d", err, s, len(tools))
 	}
 	if _, ok := tools[Ping].(PingTool); !ok {

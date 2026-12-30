@@ -120,8 +120,9 @@ function EmptyState() {
     <div className="flex h-full min-h-80 flex-col items-center justify-center rounded-xl border border-dashed border-zinc-300 p-10 text-center dark:border-zinc-700">
       <h2 className="text-base font-semibold">Select or create an incident</h2>
       <p className="mt-2 max-w-md text-sm text-zinc-500">
-        The investigator runs DNS, ping and TCP diagnostics, then an analyzer correlates the evidence into a structured
-        report with a root cause, confidence and next steps.
+        The investigator checks the whole path from layer 3 to layer 7: DNS, ping, the route, the TCP port and the
+        answer of the service (HTTP, HTTPS, SSH and more). An analyzer then turns the evidence into a report with a root
+        cause, confidence and next steps.
       </p>
     </div>
   );

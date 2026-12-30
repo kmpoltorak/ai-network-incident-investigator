@@ -130,10 +130,10 @@ func TestInvestigateSuccess(t *testing.T) {
 		rec.Investigation.CompletedAt == nil {
 		t.Fatalf("investigation = %+v", rec.Investigation)
 	}
-	if len(rec.ToolExecutions) != 3 || len(rec.Evidence) != 3 || rec.Report == nil {
+	if len(rec.ToolExecutions) != 5 || len(rec.Evidence) != 5 || rec.Report == nil {
 		t.Fatalf("executions=%d evidence=%d report=%v", len(rec.ToolExecutions), len(rec.Evidence), rec.Report)
 	}
-	for i, want := range []string{"dns", "ping", "tcp"} {
+	for i, want := range []string{"dns", "ping", "route", "tcp", "l7"} {
 		if rec.ToolExecutions[i].ToolName != want || rec.Evidence[i].ToolExecutionID != rec.ToolExecutions[i].ID {
 			t.Fatalf("execution %d = %+v", i, rec.ToolExecutions[i])
 		}
@@ -148,9 +148,9 @@ func TestPlan(t *testing.T) {
 		inc  domain.Incident
 		want []string
 	}{
-		{domain.Incident{TargetHost: "db.internal", TargetPort: 5432}, []string{"dns", "ping", "tcp"}},
-		{domain.Incident{TargetHost: "10.0.0.1", TargetPort: 5432}, []string{"ping", "tcp"}},
-		{domain.Incident{TargetHost: "db.internal"}, []string{"dns", "ping"}},
+		{domain.Incident{TargetHost: "db.internal", TargetPort: 5432}, []string{"dns", "ping", "route", "tcp", "l7"}},
+		{domain.Incident{TargetHost: "10.0.0.1", TargetPort: 5432}, []string{"ping", "route", "tcp", "l7"}},
+		{domain.Incident{TargetHost: "db.internal"}, []string{"dns", "ping", "route"}},
 	}
 	for _, tt := range tests {
 		got := plan(tt.inc)
@@ -162,6 +162,19 @@ func TestPlan(t *testing.T) {
 				t.Fatalf("plan(%+v) = %v, want %v", tt.inc, got, tt.want)
 			}
 		}
+	}
+}
+
+// Without a connection there is no service to ask. A second failure for the
+// same reason would only blur the report.
+func TestClosedPortSkipsTheServiceCheck(t *testing.T) {
+	rec, err := newEngine(newMemStore(incident), simToolbox(t), llm.RulesProvider{}).
+		Investigate(context.Background(), incident.ID, Options{Scenario: "tcp_failure"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(rec.ToolExecutions); n != 4 || rec.ToolExecutions[n-1].ToolName != "tcp" {
+		t.Fatalf("executions = %+v", rec.ToolExecutions)
 	}
 }
 
@@ -178,7 +191,7 @@ func TestInvalidAnalysisIsNotPersistedAsReport(t *testing.T) {
 		t.Fatalf("rec = %+v", rec.Investigation)
 	}
 	saved := store.finished[0]
-	if saved.Report != nil || saved.Investigation.Status != domain.InvestigationFailed || len(saved.Evidence) != 3 {
+	if saved.Report != nil || saved.Investigation.Status != domain.InvestigationFailed || len(saved.Evidence) != 5 {
 		t.Fatal("failed investigation must keep evidence but have no report")
 	}
 }
@@ -194,12 +207,12 @@ func TestProviderErrorFailsInvestigation(t *testing.T) {
 
 func TestToolFailureIsRecordedAndInvestigationContinues(t *testing.T) {
 	sim, _, _ := simToolbox(t).Tools("healthy")
-	tb := staticToolbox{"dns": sim["dns"], "ping": failingTool{"ping"}, "tcp": sim["tcp"]}
+	tb := staticToolbox{"dns": sim["dns"], "ping": failingTool{"ping"}, "route": sim["route"], "tcp": sim["tcp"], "l7": sim["l7"]}
 	rec, err := newEngine(newMemStore(incident), tb, llm.RulesProvider{}).Investigate(context.Background(), incident.ID, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rec.ToolExecutions[1].Status != domain.ToolFailed || rec.ToolExecutions[1].Error == "" || len(rec.Evidence) != 2 {
+	if rec.ToolExecutions[1].Status != domain.ToolFailed || rec.ToolExecutions[1].Error == "" || len(rec.Evidence) != 4 {
 		t.Fatalf("executions = %+v", rec.ToolExecutions)
 	}
 }
@@ -288,8 +301,8 @@ func TestMetricsInitializedAtStartup(t *testing.T) {
 		want int
 	}{
 		"investigations_total":             {observability.InvestigationsTotal, 2},
-		"diagnostic_tool_executions_total": {observability.ToolExecutionsTotal, 9},
-		"diagnostic_tool_failures_total":   {observability.ToolFailuresTotal, 3},
+		"diagnostic_tool_executions_total": {observability.ToolExecutionsTotal, 15},
+		"diagnostic_tool_failures_total":   {observability.ToolFailuresTotal, 5},
 		"llm_failures_total":               {observability.LLMFailuresTotal, 2},
 	} {
 		if n := testutil.CollectAndCount(tc.c); n < tc.want {

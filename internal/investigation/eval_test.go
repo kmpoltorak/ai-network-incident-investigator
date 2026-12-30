@@ -23,6 +23,8 @@ var evalCases = []struct {
 		[]string{"dns", "resolution"}},
 	{"tcp_failure", domain.Incident{ID: "e3", Title: "Application cannot connect to the database service", TargetHost: "db.corp.example.com", TargetPort: 5432},
 		[]string{"tcp", "port", "connect", "reachab"}},
+	{"app_failure", domain.Incident{ID: "e6", Title: "Customers get an error page in the shop", TargetHost: "shop.example.com", TargetPort: 443},
+		[]string{"application", "service", "http", "503"}},
 	{"high_latency", domain.Incident{ID: "e4", Title: "ERP is very slow from the Krakow office", TargetHost: "erp.corp.example.com", TargetPort: 443},
 		[]string{"latency", "slow", "delay"}},
 	{"healthy", domain.Incident{ID: "e5", Title: "User reports the portal is down", TargetHost: "portal.corp.example.com", TargetPort: 443},

@@ -4,10 +4,10 @@
 
 A Go service for first-line triage of network incidents. You report an
 incident such as "Warehouse WAW-01 has intermittent connectivity"; it runs a
-fixed set of diagnostics (DNS, ping, TCP) against the target, stores every
-result as evidence, and has an LLM or a built-in rules engine turn that evidence
-into a validated report: root cause, confidence, severity, possible causes and
-actions. It runs fully offline with simulated diagnostics and the rules engine.
+fixed set of checks along the whole path to the target, from layer 3 to layer 7
+(DNS, ping, route, TCP, the answer of the service), stores every result as
+evidence, and has an LLM or a built-in rules engine turn that evidence into a
+validated report: root cause, confidence, severity, possible causes and actions. It runs fully offline with simulated diagnostics and the rules engine.
 
 ```text
 $ ID=$(curl -s -X POST localhost:8080/api/v1/incidents -H 'Content-Type: application/json' \
@@ -19,7 +19,9 @@ $ curl -s -X POST localhost:8080/api/v1/incidents/$ID/investigate -H 'Content-Ty
   "evidence": [
     "dns healthy: gw.waw01.example.net resolved to 10.20.30.40",
     "ping degraded: 18% packet loss, avg latency 47.2 ms",
-    "tcp healthy: TCP gw.waw01.example.net:443 reachable, handshake 51.3 ms"
+    "route healthy: path complete, hops: 4 (192.0.2.1 → 198.51.100.9 → * → 10.20.30.40)",
+    "tcp healthy: TCP gw.waw01.example.net:443 reachable, handshake 51.3 ms",
+    "l7 healthy: HTTPS on gw.waw01.example.net:443 answered 200 OK in 164.9 ms, TLS 1.3"
   ],
   "root_cause": "Packet loss on the network path",
   "confidence": 0.8,
@@ -27,7 +29,7 @@ $ curl -s -X POST localhost:8080/api/v1/incidents/$ID/investigate -H 'Content-Ty
 }
 ```
 
-- The application picks the diagnostics, their arguments and order from a hard-coded allowlist (`dns`, `ping`, `tcp`); the LLM only analyzes and cannot run anything. `ping` runs with fixed argv, no shell.
+- The application picks the diagnostics, their arguments and order from a hard-coded allowlist (`dns`, `ping`, `route`, `tcp`, `l7`); the LLM only analyzes and cannot run anything. `ping` runs with fixed argv, no shell.
 - LLM output is decoded strictly and validated; an analysis that cites a diagnostic that was not collected is rejected and never stored.
 - A diagnostic that fails to run is recorded and passed to the analyzer as missing, never read as healthy.
 - Executions, evidence and the report are stored in one transaction. On `SIGTERM` running investigations are saved as `failed` with the evidence so far; investigations orphaned by a crash are marked `failed` at startup.
@@ -52,7 +54,7 @@ cp .env.example .env
 docker compose up --build
 ```
 
-Open http://localhost:8080, pick a sample (packet loss, DNS or TCP), create the
+Open http://localhost:8080, pick a sample (packet loss, DNS, TCP or App), create the
 incident and click **Run investigation**. Optional profiles:
 
 ```bash
@@ -87,25 +89,48 @@ bad variable.
 
 **Simulation.** Scenarios return fixed values in the same types as the real tools:
 
-| Scenario | dns | ping | tcp |
-|---|---|---|---|
-| `healthy` | resolves | 0% loss, 12.4 ms | reachable, 14.1 ms |
-| `packet_loss` | resolves | 18% loss, 47.2 ms | reachable, 51.3 ms |
-| `dns_failure` | NXDOMAIN | healthy | healthy |
-| `tcp_failure` | resolves | healthy | connection refused |
-| `high_latency` | resolves | 0% loss, 381.6 ms | reachable, 395.2 ms |
+| Scenario | dns | ping | tcp | l7 |
+|---|---|---|---|---|
+| `healthy` | resolves | 0% loss, 12.4 ms | reachable, 14.1 ms | HTTPS 200 |
+| `packet_loss` | resolves | 18% loss, 47.2 ms | reachable, 51.3 ms | HTTPS 200 |
+| `dns_failure` | NXDOMAIN | healthy | healthy | HTTPS 200 |
+| `tcp_failure` | resolves | healthy | connection refused | skipped |
+| `app_failure` | resolves | healthy | healthy | HTTPS 503 |
+| `high_latency` | resolves | 0% loss, 381.6 ms | reachable, 395.2 ms | HTTPS 200 in 1190.4 ms |
 
-Pick one per investigation with `{"scenario": "..."}`; outside simulation mode
-that returns `400`. With `SIMULATION_ENABLED=false` the tools probe the real
-target: the OS `ping`, the Go resolver and a TCP handshake with no payload. The web
-page then offers no scenarios and no samples, whose hosts are made up.
+`route` always shows the same complete path. Pick a scenario per investigation
+with `{"scenario": "..."}`; outside simulation mode that returns `400`. With
+`SIMULATION_ENABLED=false` the checks probe the real target, and the web page
+offers no scenarios and no samples, whose hosts are made up.
 
 **Providers.** `rules` (default, no network) triages in order: resolution,
-reachability, ICMP filtering, service port, packet loss, latency, and concludes
-only from checks that ran. `openai` uses Chat Completions with a strict JSON
+reachability, port, answer of the service, packet loss, certificate, ICMP
+filtering, latency, and concludes only from checks that ran. `openai` uses Chat Completions with a strict JSON
 schema; `ollama` uses `/api/chat` with the schema in `format`. Both run at
 temperature 0 with the prompt in
 [internal/llm/system_prompt.txt](internal/llm/system_prompt.txt).
+
+## Checks
+
+They run in this order. `dns` is skipped for an IP address, `tcp` and `l7`
+without a port, and `l7` when the port is closed.
+
+| Check | Layer | What it does | What it finds |
+|---|---|---|---|
+| `dns` | name | asks the resolver of the system | no such name, resolver that does not answer |
+| `ping` | L3 | 4 packets | host down, packet loss, latency above 150 ms |
+| `route` | L3 | one ping for every TTL from 1 to 30, at the same time | the routers on the way, where the path ends, "unreachable" answers of routers |
+| `tcp` | L4 | handshake, no payload | closed or filtered port, handshake above 150 ms |
+| `l7` | L5–L7 | asks the service in its own protocol | error or silence behind an open port, bad TLS certificate, wrong service on the port |
+
+`l7` expects the usual protocol on ports 21 (FTP), 22 (SSH), 25 and 587 (SMTP),
+53 (DNS), 80 (HTTP), 110 (POP3), 143 (IMAP), 443 (HTTPS), 3306 (MySQL), 5432
+(PostgreSQL) and 6379 (Redis). On any other port it finds out what answers: a
+banner, then HTTPS, then HTTP. If nothing does, the check counts as not done, not
+as a fault. It never logs in. Over HTTP it sends `GET /`, follows no redirect and
+does not read the page; status 500 and above is a failure, 4xx is an answer. The
+certificate is checked for its dates, name and issuer, for an IP address not at
+all. Nothing is sent to ports 9100–9107, because a printer would print it.
 
 ## API
 
@@ -148,8 +173,9 @@ Kubernetes); ICMP works through unprivileged ping sockets.
 - The service probes whatever host a user gives it, and there is no authentication or target allowlist. Deploy it where that is acceptable.
 - Per-client rate limiting is left to the ingress.
 - Investigations are synchronous and the tools run one after another.
-- Diagnostics are DNS, ping and TCP only: no traceroute, MTR, interface counters, BGP or syslog.
-- The live AI evaluation has been run with `llama3.2` on CPU only (5/5 scenarios, about 45 s each). The OpenAI client is tested against a fake server.
+- `route` sends one ICMP packet per hop: a router that does not answer it shows as `*`, a firewall that treats TCP differently is not visible, and there is no loss or latency per hop. No path MTU, interface counters, BGP or syslog either.
+- A certificate from a private CA is reported as rejected unless the system running the service trusts that CA.
+- The live AI evaluation was run with `llama3.2` on CPU only (5/5 scenarios, about 45 s each), before the `route` and `l7` checks and the `app_failure` scenario were added. The OpenAI client is tested against a fake server.
 - The Kubernetes manifests were checked on minikube v1.34 only.
 
 ## Development
@@ -161,8 +187,9 @@ make lint               # gofmt, go vet, golangci-lint
 LLM_PROVIDER=ollama LLM_TIMEOUT=150s go test -tags eval -v ./internal/investigation/   # live AI evaluation
 ```
 
-Unit tests cover config, host validation, ping output parsing (Linux, BusyBox,
-macOS), each tool, the simulation, analysis validation and strict decoding, the
+Unit tests cover config, host validation, parsing of ping and route output
+(Linux, macOS, for ping also BusyBox), each check, `l7` against local servers
+(all its protocols, silence, bad certificates), the simulation, analysis validation and strict decoding, the
 OpenAI and Ollama clients against `httptest` servers, the engine with an
 in-memory store (tool failures, invalid output, cancellation, shutdown,
 concurrency limit) and the HTTP handlers. Integration tests (`-tags integration`)
