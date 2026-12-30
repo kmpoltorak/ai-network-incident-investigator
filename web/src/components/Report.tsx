@@ -14,8 +14,8 @@ const healthStyle: Record<Health | "failed", string> = {
   failed: "text-red-600 dark:text-red-400",
 };
 
-/** Where each check looks. "name" comes first: without an address there is no path. */
-const layer: Record<string, string> = { dns: "name", ping: "L3", route: "L3", tcp: "L4", l7: "L5–L7" };
+/** OSI layers. DNS comes first although it is layer 7: without an address there is no path. */
+const layer: Record<string, string> = { dns: "L7", ping: "L3", route: "L3", tcp: "L4", l7: "L5–L7" };
 
 export default function Report({ record }: { record: InvestigationRecord }) {
   const a = record.report?.analysis;

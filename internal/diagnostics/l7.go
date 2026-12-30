@@ -260,6 +260,8 @@ func (l L7Tool) web(ctx context.Context, t Target, scheme string) (r L7Result, e
 	if err != nil {
 		return r, err
 	}
+	_ = conn.Close() // first: closing the body would read the rest of the page
+	_ = resp.Body.Close()
 	r.HTTPStatus = resp.StatusCode
 	r.Answer = strings.TrimSpace(fmt.Sprintf("%d %s", resp.StatusCode, http.StatusText(resp.StatusCode)))
 	return r, nil

@@ -210,6 +210,19 @@ func TestL7Tool(t *testing.T) {
 	}
 }
 
+func TestL7DoesNotReadThePage(t *testing.T) {
+	port := webServer(t, nil, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_ = http.NewResponseController(w).Flush()
+		<-r.Context().Done() // a page that never ends
+	})
+	start := time.Now()
+	res, err := L7Tool{}.Run(context.Background(), Target{Host: "localhost", Port: port})
+	if err != nil || res.Health != domain.Healthy || time.Since(start) > 5*time.Second {
+		t.Fatalf("got %+v, %v after %s", res, err, time.Since(start))
+	}
+}
+
 // A port with an expected protocol does not pass with another one.
 func TestL7ExpectedProtocol(t *testing.T) {
 	port := webServer(t, nil, func(http.ResponseWriter, *http.Request) {})

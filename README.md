@@ -117,7 +117,7 @@ without a port, and `l7` when the port is closed.
 
 | Check | Layer | What it does | What it finds |
 |---|---|---|---|
-| `dns` | name | asks the resolver of the system | no such name, resolver that does not answer |
+| `dns` | L7 | asks the resolver of the system | no such name, resolver that does not answer |
 | `ping` | L3 | 4 packets | host down, packet loss, latency above 150 ms |
 | `route` | L3 | one ping for every TTL from 1 to 30, at the same time | the routers on the way, where the path ends, "unreachable" answers of routers |
 | `tcp` | L4 | handshake, no payload | closed or filtered port, handshake above 150 ms |
