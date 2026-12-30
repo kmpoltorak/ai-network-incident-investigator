@@ -149,7 +149,7 @@ func (h *handler) readiness(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "unavailable", "database": "unreachable"})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ready", "database": "ok"})
+	writeJSON(w, http.StatusOK, map[string]any{"status": "ready", "database": "ok", "scenarios": h.engine.Scenarios()})
 }
 
 // fail maps service errors to HTTP responses. Unexpected errors are logged

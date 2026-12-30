@@ -36,6 +36,7 @@ type Store interface {
 // Toolbox supplies the allowlisted tools; implemented by diagnostics.Toolbox.
 type Toolbox interface {
 	Tools(scenario string) (map[string]diagnostics.Tool, string, error)
+	Scenarios() []string
 }
 
 type Config struct {
@@ -78,6 +79,9 @@ func (e *Engine) Shutdown() { e.stop() }
 const ShutdownGrace = saveTimeout + 5*time.Second
 
 const saveTimeout = 10 * time.Second
+
+// Scenarios lists the simulation scenarios Options accepts: none in real mode.
+func (e *Engine) Scenarios() []string { return e.toolbox.Scenarios() }
 
 type Options struct {
 	// Scenario selects a simulation scenario; empty uses the default.

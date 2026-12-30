@@ -97,7 +97,8 @@ bad variable.
 
 Pick one per investigation with `{"scenario": "..."}`; outside simulation mode
 that returns `400`. With `SIMULATION_ENABLED=false` the tools probe the real
-target: the OS `ping`, the Go resolver and a TCP handshake with no payload.
+target: the OS `ping`, the Go resolver and a TCP handshake with no payload. The web
+page then offers no scenarios and no samples, whose hosts are made up.
 
 **Providers.** `rules` (default, no network) triages in order: resolution,
 reachability, ICMP filtering, service port, packet loss, latency, and concludes
@@ -115,7 +116,7 @@ temperature 0 with the prompt in
 | GET | `/api/v1/incidents/{id}` | 200 | 400, 404 |
 | POST | `/api/v1/incidents/{id}/investigate` (body optional) | 201 | 400, 404, 429, 502 |
 | GET | `/api/v1/incidents/{id}/report` (latest completed) | 200 | 404 |
-| GET | `/health`, `/ready` (database ping), `/metrics` | 200 | 503 (`/ready`) |
+| GET | `/health`, `/ready` (database ping, `scenarios` the server accepts), `/metrics` | 200 | 503 (`/ready`) |
 
 Errors look like `{"error": {"code": "...", "message": "..."}, "request_id": "..."}`.
 Requests are strict JSON (unknown fields rejected, 1 MiB limit) and the target

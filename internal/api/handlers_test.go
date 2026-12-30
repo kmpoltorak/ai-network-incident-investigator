@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -88,9 +89,14 @@ func (brokenProvider) AnalyzeIncident(context.Context, llm.AnalysisInput) (domai
 
 func newServer(t *testing.T, provider llm.Provider, ready error) *httptest.Server {
 	t.Helper()
+	return newServerMode(t, provider, ready, true)
+}
+
+func newServerMode(t *testing.T, provider llm.Provider, ready error, simulated bool) *httptest.Server {
+	t.Helper()
 	store := &memStore{incidents: map[string]domain.Incident{}, reports: map[string]domain.InvestigationRecord{}}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	toolbox, err := diagnostics.NewToolbox(true, "healthy")
+	toolbox, err := diagnostics.NewToolbox(simulated, "healthy")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,6 +207,22 @@ func TestErrorResponses(t *testing.T) {
 				t.Fatalf("bad error body: %v", out)
 			}
 		})
+	}
+}
+
+// The page offers what /ready lists, so that list must match what investigate accepts.
+func TestReadyListsAcceptedScenarios(t *testing.T) {
+	for simulated, status := range map[bool]int{true: http.StatusCreated, false: http.StatusBadRequest} {
+		srv := newServerMode(t, llm.RulesProvider{}, nil, simulated)
+		_, out := do(t, "GET", srv.URL+"/ready", "")
+		scenarios, ok := out["scenarios"].([]any)
+		if !ok || slices.Contains(scenarios, any("tcp_failure")) != simulated || !simulated && len(scenarios) != 0 {
+			t.Errorf("simulated=%t: ready = %v", simulated, out)
+		}
+		id := createIncident(t, srv, 5432)
+		if resp, out := do(t, "POST", srv.URL+"/api/v1/incidents/"+id+"/investigate", `{"scenario":"tcp_failure"}`); resp.StatusCode != status {
+			t.Errorf("simulated=%t: investigate = %d %v, want %d", simulated, resp.StatusCode, out, status)
+		}
 	}
 }
 
