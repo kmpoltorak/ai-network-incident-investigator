@@ -3,7 +3,9 @@ package diagnostics
 import (
 	"context"
 	"net"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -60,6 +62,29 @@ func TestPingToolLoopback(t *testing.T) {
 		t.Skipf("ping not permitted in this environment: %v", err)
 	}
 	if res.Health != domain.Healthy || res.Data.(PingResult).PacketsReceived != 1 {
+		t.Fatalf("got %+v", res)
+	}
+}
+
+// A host that never answers keeps ping waiting for longer than the engine lets
+// a tool run. The tool must end it in time and report the host as down.
+func TestPingToolSilentHost(t *testing.T) {
+	dir := t.TempDir()
+	fake := `#!/bin/sh
+trap 'echo "1 packets transmitted, 0 received, 100% packet loss, time 0ms"; exit 1' INT
+while :; do sleep 0.1; done
+`
+	if err := os.WriteFile(filepath.Join(dir, "ping"), []byte(fake), 0o700); err != nil { // #nosec G306 -- must be executable
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	res, err := PingTool{Count: 1}.Run(ctx, Target{Host: "192.0.2.1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Health != domain.Down {
 		t.Fatalf("got %+v", res)
 	}
 }

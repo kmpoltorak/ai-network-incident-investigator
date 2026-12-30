@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/kmpoltorak/ai-network-incident-investigator/internal/domain"
 )
@@ -43,11 +45,20 @@ func (p PingTool) Run(ctx context.Context, t Target) (Result, error) {
 		return Result{}, err
 	}
 	count := max(p.Count, 1)
+	// One packet a second, then 2 s for the last reply. Left alone, ping waits
+	// 10 s more for a host that never answers, past the engine's tool timeout,
+	// and the host counts as "not checked" instead of down.
+	pingCtx, cancel := context.WithTimeout(ctx, time.Duration(count+1)*time.Second)
+	defer cancel()
 	// #nosec G204 -- host passed Target.Validate (hostname/IP only), argv is fixed, no shell.
-	out, err := exec.CommandContext(ctx, "ping", "-n", "-c", strconv.Itoa(count), "--", t.Host).CombinedOutput()
+	cmd := exec.CommandContext(pingCtx, "ping", "-n", "-c", strconv.Itoa(count), "--", t.Host)
+	// An interrupted ping still prints its statistics, a killed one does not.
+	cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
+	cmd.WaitDelay = time.Second
+	out, err := cmd.CombinedOutput()
 	// ping exits non-zero on packet loss; the output is still meaningful.
 	var exitErr *exec.ExitError
-	if err != nil && !errors.As(err, &exitErr) {
+	if err != nil && !errors.As(err, &exitErr) && !errors.Is(err, context.DeadlineExceeded) {
 		return Result{}, fmt.Errorf("run ping: %w", err)
 	}
 	if ctx.Err() != nil {
