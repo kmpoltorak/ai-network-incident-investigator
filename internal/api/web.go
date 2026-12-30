@@ -12,7 +12,7 @@ import (
 //go:embed all:ui
 var uiFS embed.FS
 
-const uiMissing = `<!doctype html><title>Incident Investigator</title>
+const uiMissing = `<!doctype html><title>Network Incident Investigator</title>
 <p>The web UI is not built. Run <code>make web</code> and rebuild, or use the REST API under /api/v1.</p>`
 
 // registerUI serves the embedded single-page app. It talks only to the public
