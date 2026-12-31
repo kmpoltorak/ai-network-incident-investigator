@@ -17,6 +17,33 @@ const healthStyle: Record<Health | "failed", string> = {
 /** OSI layers. DNS comes first although it is layer 7: without an address there is no path. */
 const layer: Record<string, string> = { dns: "L7", ping: "L3", route: "L3", tcp: "L4", l7: "L5–L7" };
 
+/** Who wrote the report: a model, or the rules and why no model did. */
+function Author({ record, provider, severity }: { record: InvestigationRecord; provider: string; severity: Severity }) {
+  const [engine, ...model] = provider.split("/");
+  const { error } = record.investigation;
+  if (engine !== "rules") {
+    return (
+      <p className="flex flex-wrap items-center gap-2 text-xs text-zinc-500">
+        <span className="rounded-md bg-indigo-500 px-2 py-0.5 font-semibold text-white">LLM</span>
+        <span>
+          <strong className="font-mono text-zinc-900 dark:text-zinc-100">{model.join("/")}</strong> on {engine}
+        </span>
+      </p>
+    );
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-500">
+      <span className="rounded-md border border-zinc-300 px-2 py-0.5 font-semibold dark:border-zinc-700">No LLM</span>
+      <span>
+        Built-in rules.
+        {error && " The model gave no usable answer:"}
+        {!error && severity === "low" && " No check found a fault, so there was nothing to ask a model."}
+      </span>
+      {error && <p className="w-full font-mono break-words text-amber-600 dark:text-amber-400">{error}</p>}
+    </div>
+  );
+}
+
 export default function Report({ record }: { record: InvestigationRecord }) {
   const a = record.report?.analysis;
   const evidenceByExec = new Map((record.evidence ?? []).map((e) => [e.tool_execution_id, e]));
@@ -30,7 +57,8 @@ export default function Report({ record }: { record: InvestigationRecord }) {
             <div>
               <p className="text-xs font-semibold uppercase tracking-wider text-zinc-500">Root cause</p>
               <h3 className="mt-1 text-xl font-semibold">{a.root_cause}</h3>
-              <p className="mt-2 text-sm text-zinc-700 dark:text-zinc-300">{a.summary}</p>
+              <p className="mt-2 mb-4 text-sm text-zinc-700 dark:text-zinc-300">{a.summary}</p>
+              <Author record={record} provider={record.report.provider} severity={a.severity} />
             </div>
             <div className="flex flex-col gap-3">
               <span className={`self-start rounded-md border px-2.5 py-0.5 text-xs font-bold uppercase tracking-wide ${severityStyle[a.severity]}`}>
@@ -45,7 +73,6 @@ export default function Report({ record }: { record: InvestigationRecord }) {
                   <div className="h-full rounded-full bg-indigo-500 transition-all duration-500" style={{ width: `${pct}%` }} />
                 </div>
               </div>
-              <span className="font-mono text-xs text-zinc-500">analyzed by {record.report.provider}</span>
             </div>
           </div>
 

@@ -19,7 +19,7 @@ type OpenAIProvider struct {
 }
 
 func NewOpenAIProvider(baseURL, apiKey, model string, timeout time.Duration) *OpenAIProvider {
-	return &OpenAIProvider{baseURL: baseURL, apiKey: apiKey, model: model, client: &http.Client{Timeout: timeout}}
+	return &OpenAIProvider{baseURL: baseURL, apiKey: apiKey, model: model, client: newClient(timeout)}
 }
 
 func (p *OpenAIProvider) Name() string { return "openai/" + p.model }

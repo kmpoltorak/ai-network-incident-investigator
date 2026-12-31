@@ -31,9 +31,10 @@ $ curl -s -X POST localhost:8080/api/v1/incidents/$ID/investigate -H 'Content-Ty
 
 - The application picks the diagnostics, their arguments and order from a hard-coded allowlist (`dns`, `ping`, `route`, `tcp`, `l7`); the LLM only analyzes and cannot run anything. `ping` runs with fixed argv, no shell.
 - LLM output is decoded strictly and validated; an analysis that cites a diagnostic that was not collected is rejected and never stored.
+- A model that is switched off, too slow or wrong does not cost the report: the rules write it, and the investigation keeps the reason in `error`. The page shows for every report whether an LLM wrote it and which model.
 - A diagnostic that fails to run is recorded and passed to the analyzer as missing, never read as healthy.
 - Executions, evidence and the report are stored in one transaction. On `SIGTERM` running investigations are saved as `failed` with the evidence so far; investigations orphaned by a crash are marked `failed` at startup.
-- When the analysis fails, the API answers `502` and still returns the stored executions and evidence.
+- When no diagnostic could run or the investigation was interrupted, the API answers `502` and still returns what was stored.
 
 ## Install
 
@@ -78,7 +79,7 @@ bad variable.
 | `DATABASE_URL` | required | PostgreSQL connection string |
 | `LLM_PROVIDER` | `rules` | `rules`, `openai`, `ollama` |
 | `LLM_MODEL` | per provider | `gpt-4o-mini` (openai), `qwen2.5:3b` (ollama) |
-| `LLM_TIMEOUT` | `60s` | per LLM request |
+| `LLM_TIMEOUT` | `60s` | per LLM request, then the rules write the report; a server that is switched off is given up after 5 s |
 | `OPENAI_API_KEY` | | required for `openai` |
 | `OPENAI_BASE_URL` | `https://api.openai.com/v1` | any OpenAI-compatible endpoint |
 | `OLLAMA_BASE_URL` | `http://localhost:11434` | Ollama server |
@@ -199,7 +200,7 @@ Unit tests cover config, host validation, parsing of ping and route output
 (Linux, macOS, for ping also BusyBox), each check, `l7` against local servers
 (all its protocols, silence, bad certificates), the simulation, analysis validation and strict decoding, the
 OpenAI and Ollama clients against `httptest` servers, the engine with an
-in-memory store (tool failures, invalid output, cancellation, shutdown,
+in-memory store (tool failures, a model that fails, cancellation, shutdown,
 concurrency limit) and the HTTP handlers. Integration tests (`-tags integration`)
 run migrations up and down and the full API against real PostgreSQL. A
 deterministic evaluation runs every scenario through the rules provider and

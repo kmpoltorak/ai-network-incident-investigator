@@ -220,8 +220,8 @@ func (e *Engine) runTool(ctx context.Context, log *slog.Logger, tool diagnostics
 	}
 }
 
-// analyze calls the provider and validates its output. Only a valid analysis
-// becomes a report.
+// analyze turns the evidence into a report. When the model fails, the rules write
+// it and the investigation keeps the reason.
 func (e *Engine) analyze(ctx context.Context, log *slog.Logger, inc domain.Incident, rec *domain.InvestigationRecord) error {
 	if len(rec.Evidence) == 0 {
 		return errors.New("no diagnostic evidence collected; every tool failed")
@@ -232,17 +232,35 @@ func (e *Engine) analyze(ctx context.Context, log *slog.Logger, inc domain.Incid
 			failed = append(failed, te.ToolName)
 		}
 	}
+	in := llm.AnalysisInput{Incident: inc, Evidence: rec.Evidence, FailedTools: failed}
+	rules := llm.Provider(llm.RulesProvider{})
 	analyst := e.provider
 	if !llm.FaultFound(rec.Evidence) {
-		analyst = llm.RulesProvider{}
+		analyst = rules
 	}
+	analysis, err := ask(ctx, log, analyst, in)
+	// Canceled means that the caller left or the server stops: nobody waits for a report.
+	if err != nil && analyst != rules && !errors.Is(ctx.Err(), context.Canceled) {
+		rec.Investigation.Error = err.Error()
+		analyst = rules
+		analysis, err = ask(ctx, log, analyst, in)
+	}
+	if err != nil {
+		return err
+	}
+	rec.Report = &domain.Report{ID: domain.NewID(), Provider: analyst.Name(), Analysis: analysis, CreatedAt: time.Now().UTC()}
+	return nil
+}
+
+// ask calls one provider and validates its output. Only a valid analysis is returned.
+func ask(ctx context.Context, log *slog.Logger, analyst llm.Provider, in llm.AnalysisInput) (domain.Analysis, error) {
 	provider := analyst.Name()
 	start := time.Now()
-	analysis, err := analyst.AnalyzeIncident(ctx, llm.AnalysisInput{Incident: inc, Evidence: rec.Evidence, FailedTools: failed})
+	analysis, err := analyst.AnalyzeIncident(ctx, in)
 	observability.LLMRequestDuration.WithLabelValues(provider).Observe(time.Since(start).Seconds())
 	if err == nil {
-		sources := make([]string, len(rec.Evidence))
-		for i, ev := range rec.Evidence {
+		sources := make([]string, len(in.Evidence))
+		for i, ev := range in.Evidence {
 			sources[i] = ev.Source
 		}
 		if verr := analysis.Validate(sources); verr != nil {
@@ -258,11 +276,10 @@ func (e *Engine) analyze(ctx context.Context, log *slog.Logger, inc domain.Incid
 		observability.LLMFailuresTotal.WithLabelValues(provider, reason).Inc()
 		// The error never contains the raw model response, only a summary.
 		log.ErrorContext(ctx, "analysis failed", "provider", provider, "reason", reason, "error", err)
-		return fmt.Errorf("analysis by %s failed: %w", provider, err)
+		return domain.Analysis{}, fmt.Errorf("analysis by %s failed: %w", provider, err)
 	}
 	observability.LLMRequestsTotal.WithLabelValues(provider, "ok").Inc()
-	rec.Report = &domain.Report{ID: domain.NewID(), Provider: provider, Analysis: analysis, CreatedAt: time.Now().UTC()}
-	return nil
+	return analysis, nil
 }
 
 // initMetrics creates every known label combination at zero. Labeled

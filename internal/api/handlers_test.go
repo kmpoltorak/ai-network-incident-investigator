@@ -91,27 +91,26 @@ func (m *memStore) FinishInvestigation(_ context.Context, rec domain.Investigati
 	return nil
 }
 
-type brokenProvider struct{}
+// noTools leaves every diagnostic unavailable, so there is nothing to analyze.
+type noTools struct{}
 
-func (brokenProvider) Name() string { return "broken/x" }
-func (brokenProvider) AnalyzeIncident(context.Context, llm.AnalysisInput) (domain.Analysis, error) {
-	return domain.Analysis{}, llm.ErrInvalidOutput
-}
+func (noTools) Tools(string) (map[string]diagnostics.Tool, string, error) { return nil, "", nil }
+func (noTools) Scenarios() []string                                       { return []string{} }
 
-func newServer(t *testing.T, provider llm.Provider, ready error) *httptest.Server {
+func newToolbox(t *testing.T, simulated bool) diagnostics.Toolbox {
 	t.Helper()
-	return newServerMode(t, provider, ready, true)
-}
-
-func newServerMode(t *testing.T, provider llm.Provider, ready error, simulated bool) *httptest.Server {
-	t.Helper()
-	store := &memStore{incidents: map[string]domain.Incident{}, reports: map[string]domain.InvestigationRecord{}}
-	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	toolbox, err := diagnostics.NewToolbox(simulated, "healthy")
 	if err != nil {
 		t.Fatal(err)
 	}
-	engine := investigation.NewEngine(store, toolbox, provider, log, investigation.Config{Timeout: 5 * time.Second, MaxConcurrent: 2})
+	return toolbox
+}
+
+func newServer(t *testing.T, toolbox investigation.Toolbox, ready error) *httptest.Server {
+	t.Helper()
+	store := &memStore{incidents: map[string]domain.Incident{}, reports: map[string]domain.InvestigationRecord{}}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	engine := investigation.NewEngine(store, toolbox, llm.RulesProvider{}, log, investigation.Config{Timeout: 5 * time.Second, MaxConcurrent: 2})
 	h := New(incidents.NewService(store), engine, func(context.Context) error { return ready }, log)
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
@@ -147,7 +146,7 @@ func createIncident(t *testing.T, srv *httptest.Server, port int) string {
 }
 
 func TestIncidentLifecycle(t *testing.T) {
-	srv := newServer(t, llm.RulesProvider{}, nil)
+	srv := newServer(t, newToolbox(t, true), nil)
 	id := createIncident(t, srv, 5432)
 
 	resp, out := do(t, "GET", srv.URL+"/api/v1/incidents/"+id, "")
@@ -185,7 +184,7 @@ func TestIncidentLifecycle(t *testing.T) {
 }
 
 func TestDeleteIncident(t *testing.T) {
-	srv := newServer(t, llm.RulesProvider{}, nil)
+	srv := newServer(t, newToolbox(t, true), nil)
 	id, other := createIncident(t, srv, 5432), createIncident(t, srv, 443)
 	if resp, out := do(t, "DELETE", srv.URL+"/api/v1/incidents/"+id, ""); resp.StatusCode != http.StatusNoContent || out != nil {
 		t.Fatalf("delete: %d %v", resp.StatusCode, out)
@@ -198,7 +197,7 @@ func TestDeleteIncident(t *testing.T) {
 }
 
 func TestErrorResponses(t *testing.T) {
-	srv := newServer(t, llm.RulesProvider{}, nil)
+	srv := newServer(t, newToolbox(t, true), nil)
 	id := createIncident(t, srv, 0)
 	missing := domain.NewID()
 	tests := []struct {
@@ -239,7 +238,7 @@ func TestErrorResponses(t *testing.T) {
 // The page offers what /ready lists, so that list must match what investigate accepts.
 func TestReadyListsAcceptedScenarios(t *testing.T) {
 	for simulated, status := range map[bool]int{true: http.StatusCreated, false: http.StatusBadRequest} {
-		srv := newServerMode(t, llm.RulesProvider{}, nil, simulated)
+		srv := newServer(t, newToolbox(t, simulated), nil)
 		_, out := do(t, "GET", srv.URL+"/ready", "")
 		scenarios, ok := out["scenarios"].([]any)
 		if !ok || slices.Contains(scenarios, any("tcp_failure")) != simulated || !simulated && len(scenarios) != 0 {
@@ -253,7 +252,7 @@ func TestReadyListsAcceptedScenarios(t *testing.T) {
 }
 
 func TestBodyTooLarge(t *testing.T) {
-	srv := newServer(t, llm.RulesProvider{}, nil)
+	srv := newServer(t, newToolbox(t, true), nil)
 	big := `{"title":"` + strings.Repeat("x", maxBodyBytes) + `","target_host":"a.com"}`
 	resp, err := http.Post(srv.URL+"/api/v1/incidents", "application/json", bytes.NewBufferString(big))
 	if err != nil {
@@ -265,28 +264,28 @@ func TestBodyTooLarge(t *testing.T) {
 	}
 }
 
-func TestAnalysisFailureReturns502WithEvidence(t *testing.T) {
-	srv := newServer(t, brokenProvider{}, nil)
+func TestFailedInvestigationReturns502WithExecutions(t *testing.T) {
+	srv := newServer(t, noTools{}, nil)
 	id := createIncident(t, srv, 443)
-	resp, out := do(t, "POST", srv.URL+"/api/v1/incidents/"+id+"/investigate", `{"scenario":"packet_loss"}`)
+	resp, out := do(t, "POST", srv.URL+"/api/v1/incidents/"+id+"/investigate", "")
 	if resp.StatusCode != http.StatusBadGateway {
 		t.Fatalf("status = %d", resp.StatusCode)
 	}
 	result := out["result"].(map[string]any)
-	if out["error"].(map[string]any)["code"] != "analysis_failed" || len(result["evidence"].([]any)) != 5 || result["report"] != nil {
+	if out["error"].(map[string]any)["code"] != "analysis_failed" || len(result["tool_executions"].([]any)) != 5 || result["report"] != nil {
 		t.Fatalf("body = %v", out)
 	}
 }
 
 func TestHealthReadyMetrics(t *testing.T) {
-	srv := newServer(t, llm.RulesProvider{}, nil)
+	srv := newServer(t, newToolbox(t, true), nil)
 	if resp, out := do(t, "GET", srv.URL+"/health", ""); resp.StatusCode != 200 || out["status"] != "ok" {
 		t.Fatalf("health: %d", resp.StatusCode)
 	}
 	if resp, _ := do(t, "GET", srv.URL+"/ready", ""); resp.StatusCode != 200 {
 		t.Fatalf("ready: %d", resp.StatusCode)
 	}
-	down := newServer(t, llm.RulesProvider{}, errors.New("db down"))
+	down := newServer(t, newToolbox(t, true), errors.New("db down"))
 	if resp, out := do(t, "GET", down.URL+"/ready", ""); resp.StatusCode != 503 || out["database"] != "unreachable" {
 		t.Fatalf("not ready: %d %v", resp.StatusCode, out)
 	}
@@ -313,7 +312,7 @@ func TestHealthReadyMetrics(t *testing.T) {
 }
 
 func TestRequestIDs(t *testing.T) {
-	srv := newServer(t, llm.RulesProvider{}, nil)
+	srv := newServer(t, newToolbox(t, true), nil)
 	resp, out := do(t, "GET", srv.URL+"/api/v1/incidents/bad", "", "X-Request-ID", "client-abc-123")
 	if resp.Header.Get("X-Request-ID") != "client-abc-123" || out["request_id"] != "client-abc-123" {
 		t.Fatalf("client request id not propagated: %v", out)
@@ -325,7 +324,7 @@ func TestRequestIDs(t *testing.T) {
 }
 
 func TestWebUI(t *testing.T) {
-	srv := newServer(t, llm.RulesProvider{}, nil)
+	srv := newServer(t, newToolbox(t, true), nil)
 	resp, err := http.Get(srv.URL + "/")
 	if err != nil {
 		t.Fatal(err)

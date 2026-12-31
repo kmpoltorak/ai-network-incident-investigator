@@ -22,7 +22,7 @@ type OllamaProvider struct {
 }
 
 func NewOllamaProvider(baseURL, model string, timeout time.Duration) *OllamaProvider {
-	return &OllamaProvider{baseURL: baseURL, model: model, client: &http.Client{Timeout: timeout}}
+	return &OllamaProvider{baseURL: baseURL, model: model, client: newClient(timeout)}
 }
 
 func (p *OllamaProvider) Name() string { return "ollama/" + p.model }
