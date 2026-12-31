@@ -179,30 +179,35 @@ func TestClosedPortSkipsTheServiceCheck(t *testing.T) {
 	}
 }
 
-func TestInvalidAnalysisIsNotPersistedAsReport(t *testing.T) {
-	store := newMemStore(incident)
+// Whatever goes wrong with the model, the caller gets a report by the rules and the reason.
+func TestModelFailureFallsBackToRules(t *testing.T) {
 	hallucinated := domain.Analysis{Summary: "s", RootCause: "BGP session down", Confidence: 0.9, Severity: domain.SeverityHigh,
 		Evidence: []domain.EvidenceReference{{Source: "bgp", Description: "neighbor down"}}, RecommendedActions: []string{"x"}}
-	rec, err := newEngine(store, simToolbox(t), &fakeProvider{analysis: hallucinated}).
-		Investigate(context.Background(), incident.ID, Options{})
-	if !errors.Is(err, ErrAnalysisFailed) {
-		t.Fatalf("err = %v, want ErrAnalysisFailed", err)
-	}
-	if rec.Report != nil || rec.Investigation.Status != domain.InvestigationFailed || rec.Investigation.Error == "" {
-		t.Fatalf("rec = %+v", rec.Investigation)
-	}
-	saved := store.finished[0]
-	if saved.Report != nil || saved.Investigation.Status != domain.InvestigationFailed || len(saved.Evidence) != 5 {
-		t.Fatal("failed investigation must keep evidence but have no report")
-	}
-}
-
-func TestProviderErrorFailsInvestigation(t *testing.T) {
-	store := newMemStore(incident)
-	_, err := newEngine(store, simToolbox(t), &fakeProvider{err: errors.New("connection refused")}).
-		Investigate(context.Background(), incident.ID, Options{})
-	if !errors.Is(err, ErrAnalysisFailed) || store.finished[0].Investigation.Status != domain.InvestigationFailed {
-		t.Fatalf("err = %v", err)
+	for name, tc := range map[string]struct {
+		provider *fakeProvider
+		reason   string
+	}{
+		"unreachable":    {&fakeProvider{err: errors.New("connection refused")}, "connection refused"},
+		"invalid answer": {&fakeProvider{analysis: hallucinated}, "bgp"},
+		"no answer":      {&fakeProvider{block: make(chan struct{})}, "deadline exceeded"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store := newMemStore(incident)
+			e := newEngine(store, simToolbox(t), tc.provider)
+			e.cfg.Timeout = 200 * time.Millisecond
+			if _, err := e.Investigate(context.Background(), incident.ID, Options{}); err != nil {
+				t.Fatal(err)
+			}
+			saved := store.finished[0]
+			if saved.Report == nil || saved.Report.Provider != (llm.RulesProvider{}).Name() ||
+				!strings.Contains(saved.Report.Analysis.RootCause, "Packet loss") {
+				t.Fatalf("report = %+v, want one by the rules", saved.Report)
+			}
+			if inv := saved.Investigation; inv.Status != domain.InvestigationCompleted ||
+				!strings.Contains(inv.Error, "fake/test") || !strings.Contains(inv.Error, tc.reason) {
+				t.Fatalf("investigation = %+v, want completed with the reason %q", inv, tc.reason)
+			}
+		})
 	}
 }
 
@@ -255,7 +260,7 @@ func TestShutdownInterruptsAndPersists(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 	got := store.finished[0]
-	if got.Investigation.Status != domain.InvestigationFailed || len(got.Evidence) == 0 || store.finishErr != nil {
+	if got.Investigation.Status != domain.InvestigationFailed || got.Report != nil || len(got.Evidence) == 0 || store.finishErr != nil {
 		t.Fatalf("interrupted investigation not persisted with its evidence: %+v", got.Investigation)
 	}
 }

@@ -36,6 +36,9 @@ func TestEvaluationLiveProvider(t *testing.T) {
 			if err != nil {
 				t.Fatalf("investigation failed: %v", err)
 			}
+			if rec.Investigation.Error != "" {
+				t.Fatalf("the rules answered instead of the model: %s", rec.Investigation.Error)
+			}
 			a := rec.Report.Analysis
 			t.Logf("root_cause=%q confidence=%.2f severity=%s", a.RootCause, a.Confidence, a.Severity)
 			// A model that finds nothing may still repeat the title of the incident.

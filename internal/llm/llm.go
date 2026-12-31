@@ -9,9 +9,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/kmpoltorak/ai-network-incident-investigator/internal/config"
 	"github.com/kmpoltorak/ai-network-incident-investigator/internal/domain"
@@ -75,6 +77,14 @@ func decodeAnalysis(content string) (domain.Analysis, error) {
 		}
 	}
 	return a, nil
+}
+
+// newClient waits up to timeout for a whole answer, but gives up early on a server
+// that is switched off, so that the rules can take over.
+func newClient(timeout time.Duration) *http.Client {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.DialContext = (&net.Dialer{Timeout: 5 * time.Second}).DialContext
+	return &http.Client{Timeout: timeout, Transport: transport}
 }
 
 // postJSON sends body to url and decodes a 2xx JSON response into out.

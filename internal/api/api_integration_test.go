@@ -4,6 +4,8 @@ package api
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -13,16 +15,23 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kmpoltorak/ai-network-incident-investigator/internal/diagnostics"
+	"github.com/kmpoltorak/ai-network-incident-investigator/internal/domain"
 	"github.com/kmpoltorak/ai-network-incident-investigator/internal/incidents"
 	"github.com/kmpoltorak/ai-network-incident-investigator/internal/investigation"
 	"github.com/kmpoltorak/ai-network-incident-investigator/internal/llm"
 	"github.com/kmpoltorak/ai-network-incident-investigator/internal/storage"
 )
 
-// newIntegrationServer wires the real stack: PostgreSQL store, simulated
-// tools, and the given provider.
-func newIntegrationServer(t *testing.T, provider llm.Provider) *httptest.Server {
+// brokenProvider is a model that does not answer.
+type brokenProvider struct{}
+
+func (brokenProvider) Name() string { return "broken/x" }
+func (brokenProvider) AnalyzeIncident(context.Context, llm.AnalysisInput) (domain.Analysis, error) {
+	return domain.Analysis{}, errors.New("connection refused")
+}
+
+// newIntegrationServer wires the PostgreSQL store with the given tools and provider.
+func newIntegrationServer(t *testing.T, toolbox investigation.Toolbox, provider llm.Provider) *httptest.Server {
 	t.Helper()
 	url := os.Getenv("TEST_DATABASE_URL")
 	if url == "" {
@@ -37,10 +46,6 @@ func newIntegrationServer(t *testing.T, provider llm.Provider) *httptest.Server 
 	if _, err := store.MigrateUp(ctx); err != nil {
 		t.Fatal(err)
 	}
-	toolbox, err := diagnostics.NewToolbox(true, "healthy")
-	if err != nil {
-		t.Fatal(err)
-	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	engine := investigation.NewEngine(store, toolbox, provider, log, investigation.Config{Timeout: 10 * time.Second, MaxConcurrent: 4})
 	srv := httptest.NewServer(New(incidents.NewService(store), engine, store.Ping, log))
@@ -49,7 +54,7 @@ func newIntegrationServer(t *testing.T, provider llm.Provider) *httptest.Server 
 }
 
 func TestIntegrationSampleIncidents(t *testing.T) {
-	srv := newIntegrationServer(t, llm.RulesProvider{})
+	srv := newIntegrationServer(t, newToolbox(t, true), llm.RulesProvider{})
 	samples := []struct {
 		file, scenario, keyword string
 		evidence                int
@@ -95,20 +100,34 @@ func TestIntegrationSampleIncidents(t *testing.T) {
 	}
 }
 
-func TestIntegrationFailedAnalysisIsStoredWithoutReport(t *testing.T) {
-	srv := newIntegrationServer(t, brokenProvider{})
+// The reason why the model did not write the report must survive in PostgreSQL.
+func TestIntegrationModelFailureIsStoredWithTheReport(t *testing.T) {
+	srv := newIntegrationServer(t, newToolbox(t, true), brokenProvider{})
+	id := createIncident(t, srv, 443)
+	if resp, out := do(t, "POST", srv.URL+"/api/v1/incidents/"+id+"/investigate", `{"scenario":"packet_loss"}`); resp.StatusCode != http.StatusCreated {
+		t.Fatalf("investigate: %d %v", resp.StatusCode, out)
+	}
+	resp, out := do(t, "GET", srv.URL+"/api/v1/incidents/"+id+"/report", "")
+	if resp.StatusCode != http.StatusOK || out["report"].(map[string]any)["provider"] != "rules/rules-v1" ||
+		!strings.Contains(fmt.Sprint(out["investigation"].(map[string]any)["error"]), "connection refused") {
+		t.Fatalf("report: %d %v", resp.StatusCode, out)
+	}
+}
+
+func TestIntegrationFailedInvestigationIsStoredWithoutReport(t *testing.T) {
+	srv := newIntegrationServer(t, noTools{}, llm.RulesProvider{})
 	resp, out := do(t, "POST", srv.URL+"/api/v1/incidents", `{"title":"t","target_host":"10.0.0.5","target_port":22}`)
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("create: %d", resp.StatusCode)
 	}
 	id := out["id"].(string)
 
-	resp, out = do(t, "POST", srv.URL+"/api/v1/incidents/"+id+"/investigate", `{"scenario":"packet_loss"}`)
+	resp, out = do(t, "POST", srv.URL+"/api/v1/incidents/"+id+"/investigate", "")
 	if resp.StatusCode != http.StatusBadGateway {
 		t.Fatalf("investigate: %d %v", resp.StatusCode, out)
 	}
 	if resp, _ := do(t, "GET", srv.URL+"/api/v1/incidents/"+id+"/report", ""); resp.StatusCode != http.StatusNotFound {
-		t.Fatalf("report after failed analysis: %d", resp.StatusCode)
+		t.Fatalf("report after a failed investigation: %d", resp.StatusCode)
 	}
 	if _, inc := do(t, "GET", srv.URL+"/api/v1/incidents/"+id, ""); inc["status"] != "open" {
 		t.Fatalf("incident status = %v, want open", inc["status"])
@@ -116,7 +135,7 @@ func TestIntegrationFailedAnalysisIsStoredWithoutReport(t *testing.T) {
 }
 
 func TestIntegrationReadiness(t *testing.T) {
-	srv := newIntegrationServer(t, llm.RulesProvider{})
+	srv := newIntegrationServer(t, newToolbox(t, true), llm.RulesProvider{})
 	resp, out := do(t, "GET", srv.URL+"/ready", "")
 	if resp.StatusCode != http.StatusOK || out["database"] != "ok" {
 		t.Fatalf("ready: %d %v", resp.StatusCode, out)
