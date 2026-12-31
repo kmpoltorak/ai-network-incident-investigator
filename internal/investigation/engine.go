@@ -65,6 +65,7 @@ func NewEngine(store Store, toolbox Toolbox, provider llm.Provider, log *slog.Lo
 		cfg.ToolTimeout = 10 * time.Second
 	}
 	initMetrics(provider.Name())
+	initMetrics(llm.RulesProvider{}.Name())
 	stopping, stop := context.WithCancel(context.Background())
 	return &Engine{store: store, toolbox: toolbox, provider: provider, log: log, cfg: cfg,
 		slots: make(chan struct{}, max(cfg.MaxConcurrent, 1)), stopping: stopping, stop: stop}
@@ -231,9 +232,13 @@ func (e *Engine) analyze(ctx context.Context, log *slog.Logger, inc domain.Incid
 			failed = append(failed, te.ToolName)
 		}
 	}
-	provider := e.provider.Name()
+	analyst := e.provider
+	if !llm.FaultFound(rec.Evidence) {
+		analyst = llm.RulesProvider{}
+	}
+	provider := analyst.Name()
 	start := time.Now()
-	analysis, err := e.provider.AnalyzeIncident(ctx, llm.AnalysisInput{Incident: inc, Evidence: rec.Evidence, FailedTools: failed})
+	analysis, err := analyst.AnalyzeIncident(ctx, llm.AnalysisInput{Incident: inc, Evidence: rec.Evidence, FailedTools: failed})
 	observability.LLMRequestDuration.WithLabelValues(provider).Observe(time.Since(start).Seconds())
 	if err == nil {
 		sources := make([]string, len(rec.Evidence))

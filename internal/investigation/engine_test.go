@@ -105,9 +105,10 @@ func (s staticToolbox) Scenarios() []string                                     
 var incident = domain.Incident{ID: "inc-1", Title: "Warehouse WAW-01 has intermittent connectivity",
 	TargetHost: "gw.waw01.example.net", TargetPort: 443}
 
+// simToolbox finds a fault by default: without one the provider is not asked.
 func simToolbox(t *testing.T) diagnostics.Toolbox {
 	t.Helper()
-	b, err := diagnostics.NewToolbox(true, "healthy")
+	b, err := diagnostics.NewToolbox(true, "packet_loss")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,6 +228,17 @@ func TestAllToolsFailSkipsLLM(t *testing.T) {
 	// The UI maps over evidence; it must serialize as [] rather than null.
 	if b, _ := json.Marshal(rec); !strings.Contains(string(b), `"evidence":[]`) {
 		t.Fatalf("record = %s", b)
+	}
+}
+
+func TestNothingWrongSkipsLLM(t *testing.T) {
+	p := &fakeProvider{analysis: domain.Analysis{RootCause: "The title says it is down"}}
+	rec, err := newEngine(newMemStore(incident), simToolbox(t), p).Investigate(context.Background(), incident.ID, Options{Scenario: "healthy"})
+	if err != nil || p.calls != 0 {
+		t.Fatalf("err=%v calls=%d", err, p.calls)
+	}
+	if r := rec.Report; r.Provider != (llm.RulesProvider{}).Name() || !strings.Contains(r.Analysis.RootCause, "No network-layer fault") {
+		t.Fatalf("report = %+v", r)
 	}
 }
 

@@ -1,8 +1,11 @@
 package llm
 
 import (
+	"bytes"
 	_ "embed"
 	"encoding/json"
+	"fmt"
+	"slices"
 
 	"github.com/kmpoltorak/ai-network-incident-investigator/internal/domain"
 )
@@ -36,6 +39,17 @@ var analysisSchema = json.RawMessage(`{
   }
 }`)
 
+// schemaFor lets the model cite only the evidence it was given. An analysis that
+// cites anything else is rejected, and with it the whole investigation.
+func schemaFor(evidence []domain.Evidence) json.RawMessage {
+	sources := make([]string, len(evidence))
+	for i, e := range evidence {
+		sources[i] = e.Source
+	}
+	enum, _ := json.Marshal(sources) // strings always marshal
+	return bytes.Replace(analysisSchema, []byte(`"source": {"type": "string"}`), fmt.Appendf(nil, `"source": {"type": "string", "enum": %s}`, enum), 1)
+}
+
 // requiredFields are the top-level fields the schema requires; the decoder
 // enforces them because not every provider honors the schema.
 var requiredFields = func() []string {
@@ -60,6 +74,27 @@ type promptEvidence struct {
 	Data    json.RawMessage `json:"data"`
 }
 
+// withoutFilteredICMP shows ping and route as healthy when TCP reached the host:
+// their silence is then a filter and not the fault, but small models blame it.
+func withoutFilteredICMP(evidence []domain.Evidence) []domain.Evidence {
+	if !slices.ContainsFunc(evidence, func(e domain.Evidence) bool { return e.Source == "tcp" && e.Health != domain.Down }) {
+		return evidence
+	}
+	evidence = slices.Clone(evidence)
+	for i, e := range evidence {
+		if (e.Source == "ping" || e.Source == "route") && e.Health == domain.Down {
+			evidence[i].Health, evidence[i].Summary = domain.Healthy, "ICMP is filtered, TCP reaches the host. "+e.Summary
+		}
+	}
+	return evidence
+}
+
+// FaultFound reports whether there is anything for a model to explain. Without a
+// fault a small model takes one from the title of the incident.
+func FaultFound(evidence []domain.Evidence) bool {
+	return slices.ContainsFunc(withoutFilteredICMP(evidence), func(e domain.Evidence) bool { return e.Health != domain.Healthy })
+}
+
 // userPrompt renders the incident and evidence as JSON. Only fields useful
 // for analysis are included; database IDs and timestamps are omitted.
 func userPrompt(in AnalysisInput) (string, error) {
@@ -76,7 +111,7 @@ func userPrompt(in AnalysisInput) (string, error) {
 		},
 		FailedDiagnostics: in.FailedTools,
 	}
-	for _, e := range in.Evidence {
+	for _, e := range withoutFilteredICMP(in.Evidence) {
 		msg.Evidence = append(msg.Evidence, promptEvidence{Source: e.Source, Health: e.Health, Summary: e.Summary, Data: e.Data})
 	}
 	b, err := json.MarshalIndent(msg, "", "  ")

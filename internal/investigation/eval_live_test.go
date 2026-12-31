@@ -15,7 +15,7 @@ import (
 // configured by LLM_PROVIDER / LLM_MODEL / OPENAI_API_KEY / OLLAMA_BASE_URL.
 // Results depend on the model, so it is opt-in:
 //
-//	LLM_PROVIDER=ollama LLM_MODEL=llama3.2 go test -tags eval -v ./internal/investigation/
+//	LLM_PROVIDER=ollama LLM_MODEL=qwen2.5:3b go test -tags eval -v ./internal/investigation/
 func TestEvaluationLiveProvider(t *testing.T) {
 	cfg, err := config.Load(func(k string) string {
 		if k == "DATABASE_URL" {
@@ -38,6 +38,10 @@ func TestEvaluationLiveProvider(t *testing.T) {
 			}
 			a := rec.Report.Analysis
 			t.Logf("root_cause=%q confidence=%.2f severity=%s", a.RootCause, a.Confidence, a.Severity)
+			// A model that finds nothing may still repeat the title of the incident.
+			if tc.Scenario != "healthy" && matchesKeywords(a.RootCause, []string{"no network", "no fault"}) {
+				t.Fatalf("root cause %q misses the fault", a.RootCause)
+			}
 			if !matchesKeywords(a.RootCause+" "+a.Summary, tc.Keywords) {
 				t.Fatalf("root cause %q does not match any of %v", a.RootCause, tc.Keywords)
 			}

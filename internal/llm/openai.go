@@ -38,7 +38,7 @@ func (p *OpenAIProvider) AnalyzeIncident(ctx context.Context, in AnalysisInput) 
 			"json_schema": map[string]any{
 				"name":   "incident_analysis",
 				"strict": true,
-				"schema": analysisSchema,
+				"schema": schemaFor(in.Evidence),
 			},
 		},
 	}

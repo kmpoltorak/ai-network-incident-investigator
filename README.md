@@ -58,7 +58,7 @@ Open http://localhost:8080, pick a sample (packet loss, DNS, TCP or App), create
 incident and click **Run investigation**. Optional profiles:
 
 ```bash
-LLM_PROVIDER=ollama docker compose --profile ollama up --build   # Ollama, pulls llama3.2 (~2 GB)
+LLM_PROVIDER=ollama docker compose --profile ollama up --build   # Ollama, pulls qwen2.5:3b (1.9 GB)
 docker compose --profile monitoring up --build                   # Prometheus :9090, Grafana :3000
 ```
 
@@ -77,7 +77,7 @@ bad variable.
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 | `DATABASE_URL` | required | PostgreSQL connection string |
 | `LLM_PROVIDER` | `rules` | `rules`, `openai`, `ollama` |
-| `LLM_MODEL` | per provider | `gpt-4o-mini` (openai), `llama3.2` (ollama) |
+| `LLM_MODEL` | per provider | `gpt-4o-mini` (openai), `qwen2.5:3b` (ollama) |
 | `LLM_TIMEOUT` | `60s` | per LLM request |
 | `OPENAI_API_KEY` | | required for `openai` |
 | `OPENAI_BASE_URL` | `https://api.openai.com/v1` | any OpenAI-compatible endpoint |
@@ -96,6 +96,7 @@ bad variable.
 | `dns_failure` | NXDOMAIN | healthy | healthy | HTTPS 200 |
 | `tcp_failure` | resolves | healthy | connection refused | skipped |
 | `app_failure` | resolves | healthy | healthy | HTTPS 503 |
+| `app_slow` | resolves | healthy | healthy | HTTPS 200 after a wait of 5242.3 ms |
 | `high_latency` | resolves | 0% loss, 381.6 ms | reachable, 395.2 ms | HTTPS 200 in 1190.4 ms |
 
 `route` always shows the same complete path. Pick a scenario per investigation
@@ -104,11 +105,14 @@ with `{"scenario": "..."}`; outside simulation mode that returns `400`. With
 offers no scenarios and no samples, whose hosts are made up.
 
 **Providers.** `rules` (default, no network) triages in order: resolution,
-reachability, port, answer of the service, packet loss, certificate, ICMP
-filtering, latency, and concludes only from checks that ran. `openai` uses Chat Completions with a strict JSON
+reachability, port, answer of the service, packet loss, certificate, slow
+service, ICMP filtering, latency, and concludes only from checks that ran. `openai` uses Chat Completions with a strict JSON
 schema; `ollama` uses `/api/chat` with the schema in `format`. Both run at
 temperature 0 with the prompt in
-[internal/llm/system_prompt.txt](internal/llm/system_prompt.txt).
+[internal/llm/system_prompt.txt](internal/llm/system_prompt.txt). They are asked only when a
+check found a fault; otherwise the rules write the report, because a small model would take a
+fault from the title of the incident. Silent `ping` and `route` are no fault when TCP
+reaches the host: ICMP is then filtered.
 
 ## Checks
 
@@ -121,7 +125,7 @@ without a port, and `l7` when the port is closed.
 | `ping` | L3 | 4 packets | host down, packet loss, latency above 150 ms |
 | `route` | L3 | one ping for every TTL from 1 to 30, at the same time | the routers on the way, where the path ends, "unreachable" answers of routers |
 | `tcp` | L4 | handshake, no payload | closed or filtered port, handshake above 150 ms |
-| `l7` | L5–L7 | asks the service in its own protocol | error or silence behind an open port, bad TLS certificate, wrong service on the port |
+| `l7` | L5–L7 | asks the service in its own protocol | error or silence behind an open port, answer that takes over 2 s, bad TLS certificate, wrong service on the port |
 
 `l7` expects the usual protocol on ports 21 (FTP), 22 (SSH), 25 and 587 (SMTP),
 53 (DNS), 80 (HTTP), 110 (POP3), 143 (IMAP), 443 (HTTPS), 3306 (MySQL), 5432
@@ -131,6 +135,10 @@ as a fault. It never logs in. Over HTTP it sends `GET /`, follows no redirect an
 does not read the page; status 500 and above is a failure, 4xx is an answer. The
 certificate is checked for its dates, name and issuer, for an IP address not at
 all. Nothing is sent to ports 9100–9107, because a printer would print it.
+
+A service is slow when it takes over 2 s to answer on an open connection. The time
+to connect and the TLS handshake do not count, so a slow network alone is not
+reported as a slow service. No answer in 8 s is a fault.
 
 ## API
 
@@ -175,7 +183,7 @@ Kubernetes); ICMP works through unprivileged ping sockets.
 - Investigations are synchronous and the tools run one after another.
 - `route` sends one ICMP packet per hop: a router that does not answer it shows as `*`, a firewall that treats TCP differently is not visible, and there is no loss or latency per hop. No path MTU, interface counters, BGP or syslog either.
 - A certificate from a private CA is reported as rejected unless the system running the service trusts that CA.
-- The live AI evaluation was run with `llama3.2` on CPU only (5/5 scenarios, about 45 s each), before the `route` and `l7` checks and the `app_failure` scenario were added. The OpenAI client is tested against a fake server.
+- The live AI evaluation was run on Ollama 0.40.26 with a GPU, a few seconds per case: `qwen2.5:3b`, `qwen2.5:7b` and `phi4-mini` name the fault in all 8 cases, `llama3.2` in 6. It checks key words, not how good the advice is; a 3B model can still name a wrong device. The OpenAI client is tested against a fake server.
 - The Kubernetes manifests were checked on minikube v1.34 only.
 
 ## Development
