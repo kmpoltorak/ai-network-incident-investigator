@@ -29,11 +29,19 @@ type L7Result struct {
 	TLSVersion         string     `json:"tls_version,omitempty"`
 	CertificateExpires *time.Time `json:"certificate_expires,omitempty"`
 	CertificateError   string     `json:"certificate_error,omitempty"`
-	ResponseMs         float64    `json:"response_ms"`
-	Error              string     `json:"error,omitempty"`
+	// ResponseMs includes connecting and the TLS handshake, WaitMs only the time
+	// from the request, or from an open connection, to the answer.
+	ResponseMs float64 `json:"response_ms"`
+	WaitMs     float64 `json:"wait_ms"`
+	Slow       bool    `json:"slow,omitempty"`
+	Error      string  `json:"error,omitempty"`
 }
 
+// slowAnswerMs is far above what a network adds to one question and answer.
+const slowAnswerMs = 2000
+
 func (r L7Result) result() Result {
+	r.Slow = r.Error == "" && r.WaitMs > slowAnswerMs
 	service := fmt.Sprintf("%s on %s:%d", r.Protocol, r.Host, r.Port)
 	if r.Error != "" {
 		return Result{Health: domain.Down, Summary: service + " gave no valid answer: " + r.Error, Data: r}
@@ -49,6 +57,10 @@ func (r L7Result) result() Result {
 		summary += ", certificate rejected: " + r.CertificateError
 	case r.CertificateExpires != nil:
 		summary += ", certificate valid until " + r.CertificateExpires.Format(time.DateOnly)
+	}
+	if r.Slow {
+		health = domain.Degraded
+		summary += fmt.Sprintf(", slow: the service took %.1f s to answer on an open connection", r.WaitMs/1000)
 	}
 	if r.HTTPStatus >= 500 {
 		health = domain.Down
@@ -194,6 +206,8 @@ func greet(ctx context.Context, t Target, g greeting) (r L7Result, err error) {
 		return r, err
 	}
 	defer func() { _ = conn.Close() }()
+	asked := time.Now()
+	defer func() { r.WaitMs = msSince(asked) }()
 	if _, err := io.WriteString(conn, g.send); err != nil {
 		return r, err
 	}
@@ -253,6 +267,8 @@ func (l L7Tool) web(ctx context.Context, t Target, scheme string) (r L7Result, e
 		Header: http.Header{"User-Agent": {"ai-network-incident-investigator"}},
 		Close:  true,
 	}
+	asked := time.Now()
+	defer func() { r.WaitMs = msSince(asked) }()
 	if err := req.Write(conn); err != nil {
 		return r, err
 	}

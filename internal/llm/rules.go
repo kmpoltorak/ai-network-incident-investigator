@@ -34,6 +34,7 @@ func (RulesProvider) AnalyzeIncident(_ context.Context, in AnalysisInput) (domai
 	var service struct {
 		HTTPStatus       int    `json:"http_status"`
 		CertificateError string `json:"certificate_error"`
+		Slow             bool   `json:"slow"`
 	}
 	_ = json.Unmarshal(bySource["l7"].Data, &service) // stays empty when l7 did not run
 	where := ""                                       // the path stops, for a host that does not answer
@@ -104,6 +105,13 @@ func (RulesProvider) AnalyzeIncident(_ context.Context, in AnalysisInput) (domai
 		a.Confidence, a.Severity = 0.7, domain.SeverityMedium
 		a.PossibleCauses = []string{"certificate expired and not renewed", "certificate issued for another name", "certificate signed by a private CA that this server does not know"}
 		a.RecommendedActions = []string{"compare the names, dates and issuer of the certificate (openssl s_client -connect host:port -servername host)", "check the automatic renewal of the certificate", "if a private CA signs it, check that the clients trust that CA"}
+
+	case service.Slow:
+		a.Summary = fmt.Sprintf("The network path works, but the service is slow to answer. %s.", bySource["l7"].Summary)
+		a.RootCause = "Slow application response"
+		a.Confidence, a.Severity = 0.75, domain.SeverityMedium
+		a.PossibleCauses = []string{"service overloaded or short of CPU or memory", "slow database or backend behind the service", "service waiting for a timeout, such as a DNS lookup or a dead backend"}
+		a.RecommendedActions = []string{"repeat the request and compare the times (curl -w '%{time_connect} %{time_starttransfer}')", "check CPU, memory and waiting requests of the service", "look for slow queries and slow calls to backends in the logs of the service"}
 
 	case health("ping") == domain.Down:
 		// TCP connected (healthy or slow), so the host is reachable.

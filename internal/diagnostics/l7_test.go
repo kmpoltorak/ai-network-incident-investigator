@@ -210,6 +210,60 @@ func TestL7Tool(t *testing.T) {
 	}
 }
 
+// Only the wait for the answer makes a service slow, not a slow handshake.
+func TestL7SlowAnswer(t *testing.T) {
+	const pause = (slowAnswerMs + 100) * time.Millisecond
+	cert, roots := certificate(t, time.Now().Add(30*24*time.Hour))
+	page := func(status int, wait time.Duration) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) {
+			time.Sleep(wait)
+			w.WriteHeader(status)
+		}
+	}
+	slowHandshake := httptest.NewUnstartedServer(page(200, 0))
+	slowHandshake.TLS = &tls.Config{GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+		time.Sleep(pause)
+		return &cert, nil
+	}}
+	slowHandshake.StartTLS()
+	t.Cleanup(slowHandshake.Close)
+
+	tests := []struct {
+		name   string
+		port   int
+		health domain.Health
+		slow   bool
+	}{
+		{"http", webServer(t, nil, page(200, pause)), domain.Degraded, true},
+		{"https", webServer(t, &cert, page(200, pause)), domain.Degraded, true},
+		{"slow error", webServer(t, nil, page(503, pause)), domain.Down, true},
+		{"slow handshake", slowHandshake.Listener.Addr().(*net.TCPAddr).Port, domain.Healthy, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			res, err := L7Tool{Roots: roots}.Run(context.Background(), Target{Host: "localhost", Port: tt.port})
+			if err != nil {
+				t.Fatal(err)
+			}
+			r := res.Data.(L7Result)
+			if res.Health != tt.health || r.Slow != tt.slow || strings.Contains(res.Summary, "slow: the service took 2.") != tt.slow || r.ResponseMs < slowAnswerMs {
+				t.Fatalf("got %s %q %+v", res.Health, res.Summary, r)
+			}
+		})
+	}
+	t.Run("ssh", func(t *testing.T) {
+		t.Parallel()
+		r, err := greet(context.Background(), Target{Host: "127.0.0.1", Port: serve(t, nil, func(c net.Conn) {
+			time.Sleep(pause)
+			_, _ = io.WriteString(c, "SSH-2.0-OpenSSH_9.6\r\n")
+		})}, greetings[22])
+		if res := r.result(); err != nil || res.Health != domain.Degraded {
+			t.Fatalf("got %+v, %v", res, err)
+		}
+	})
+}
+
 func TestL7DoesNotReadThePage(t *testing.T) {
 	port := webServer(t, nil, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)

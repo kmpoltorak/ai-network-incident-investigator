@@ -153,6 +153,7 @@ func TestSimulationScenarios(t *testing.T) {
 		"dns_failure":  {domain.Down, domain.Healthy, domain.Healthy, domain.Healthy, domain.Healthy},
 		"tcp_failure":  {domain.Healthy, domain.Healthy, domain.Healthy, domain.Down, domain.Healthy}, // the engine skips l7 here
 		"app_failure":  {domain.Healthy, domain.Healthy, domain.Healthy, domain.Healthy, domain.Down},
+		"app_slow":     {domain.Healthy, domain.Healthy, domain.Healthy, domain.Healthy, domain.Degraded},
 		"high_latency": {domain.Healthy, domain.Degraded, domain.Healthy, domain.Degraded, domain.Healthy},
 	}
 	box, err := NewToolbox(true, "healthy")

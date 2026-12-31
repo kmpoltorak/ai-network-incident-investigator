@@ -240,6 +240,15 @@ func TestRulesProvider(t *testing.T) {
 			"TLS certificate not accepted", domain.SeverityMedium},
 		{"bad certificate, packet loss", []domain.Evidence{ev("ping", domain.Degraded, `{"packet_loss_percent":18}`), ev("tcp", domain.Healthy, ""), ev("l7", domain.Degraded, `{"http_status":200,"certificate_error":"expired"}`)},
 			"Packet loss on the network path", domain.SeverityHigh},
+		{"slow service, icmp filtered", []domain.Evidence{ev("ping", domain.Down, `{"packet_loss_percent":100}`), ev("tcp", domain.Healthy, ""), ev("l7", domain.Degraded, `{"http_status":200,"slow":true}`)},
+			"Slow application response", domain.SeverityMedium},
+		{"slow service, slow network", []domain.Evidence{ev("ping", domain.Degraded, `{"packet_loss_percent":0}`), ev("tcp", domain.Degraded, ""), ev("l7", domain.Degraded, `{"http_status":200,"slow":true}`)},
+			"Slow application response", domain.SeverityMedium},
+		// Lost packets are sent again, which alone makes an answer slow.
+		{"slow service, packet loss", []domain.Evidence{ev("ping", domain.Degraded, `{"packet_loss_percent":18}`), ev("tcp", domain.Healthy, ""), ev("l7", domain.Degraded, `{"http_status":200,"slow":true}`)},
+			"Packet loss on the network path", domain.SeverityHigh},
+		{"slow service, bad certificate", []domain.Evidence{ev("ping", domain.Healthy, ""), ev("tcp", domain.Healthy, ""), ev("l7", domain.Degraded, `{"http_status":200,"slow":true,"certificate_error":"expired"}`)},
+			"TLS certificate not accepted", domain.SeverityMedium},
 		{"icmp filtered, service answers", []domain.Evidence{ev("ping", domain.Down, `{"packet_loss_percent":100}`), ev("tcp", domain.Healthy, ""), ev("l7", domain.Healthy, `{"http_status":200}`)},
 			"ICMP filtered; no connectivity fault detected", domain.SeverityLow},
 		// Slow but working TCP proves the host is reachable.
