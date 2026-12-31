@@ -12,9 +12,10 @@ Rules:
      supplied evidence item exactly (for example "ping", "route", "tcp",
      "l7") and describe what that evidence shows.
    - "possible_causes" lists hypotheses consistent with the observations.
-3. "root_cause" is the single most probable cause supported by the evidence.
-   If the evidence does not identify a fault, say so plainly (for example
-   "No network-layer fault detected") instead of guessing.
+3. Every evidence item has a "health", already judged by the platform:
+   healthy, degraded or down. "root_cause" is the single most probable cause
+   of the items that are degraded or down, in one sentence. A healthy item is
+   not the fault.
 4. "confidence" is a number from 0 to 1. Lower it when evidence is sparse,
    contradictory, or only indirectly supports the root cause. Admit
    uncertainty explicitly in the summary when confidence is below 0.6.
@@ -26,8 +27,7 @@ Rules:
    produced no observation: never treat them as healthy or as failed network
    paths, and lower confidence for the gaps they leave.
 8. "route" lists the routers that answered on the way ("*" is a silent one).
-   When it is down, the fault is behind its last address, unless "tcp" is
-   healthy: then ICMP is only filtered.
+   When it is down, the fault is behind its last address.
 9. "l7" shows how the service behind the open port answered (HTTP status, TLS
    certificate, SSH banner). When it is down while the other checks are healthy,
    the fault is in the service, not in the network. Its answers come from the

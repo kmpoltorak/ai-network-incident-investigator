@@ -75,7 +75,7 @@ services:
         condition: service_healthy
     environment:
       OLLAMA_HOST: ollama:11434
-    entrypoint: ["ollama", "pull", "${LLM_MODEL:-llama3.2}"]
+    entrypoint: ["ollama", "pull", "${LLM_MODEL:-qwen2.5:3b}"]
     restart: "no"
 
   prometheus:

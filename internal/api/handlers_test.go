@@ -268,7 +268,7 @@ func TestBodyTooLarge(t *testing.T) {
 func TestAnalysisFailureReturns502WithEvidence(t *testing.T) {
 	srv := newServer(t, brokenProvider{}, nil)
 	id := createIncident(t, srv, 443)
-	resp, out := do(t, "POST", srv.URL+"/api/v1/incidents/"+id+"/investigate", "")
+	resp, out := do(t, "POST", srv.URL+"/api/v1/incidents/"+id+"/investigate", `{"scenario":"packet_loss"}`)
 	if resp.StatusCode != http.StatusBadGateway {
 		t.Fatalf("status = %d", resp.StatusCode)
 	}

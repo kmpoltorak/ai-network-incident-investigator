@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -60,6 +61,25 @@ func sampleInput() AnalysisInput {
 	}
 }
 
+// citable digs out the sources that a request's schema allows as evidence.
+func citable(t *testing.T, schema any) []any {
+	t.Helper()
+	b, _ := json.Marshal(schema)
+	var s struct {
+		Properties struct {
+			Evidence struct {
+				Items struct {
+					Properties struct{ Source struct{ Enum []any } }
+				}
+			}
+		}
+	}
+	if err := json.Unmarshal(b, &s); err != nil {
+		t.Fatal(err)
+	}
+	return s.Properties.Evidence.Items.Properties.Source.Enum
+}
+
 func TestUserPromptContainsEvidenceOnly(t *testing.T) {
 	p, err := userPrompt(sampleInput())
 	if err != nil {
@@ -97,6 +117,9 @@ func TestOpenAIProvider(t *testing.T) {
 	js := rf["json_schema"].(map[string]any)
 	if rf["type"] != "json_schema" || js["strict"] != true || got["model"] != "gpt-test" {
 		t.Fatalf("request not using strict schema: %v", got)
+	}
+	if sources := citable(t, js["schema"]); !slices.Equal(sources, []any{"ping"}) {
+		t.Fatalf("the model may cite %v, want only the collected ping", sources)
 	}
 	if p.Name() != "openai/gpt-test" {
 		t.Fatalf("name = %s", p.Name())
@@ -188,12 +211,62 @@ func TestOllamaProvider(t *testing.T) {
 	if err != nil || a.Severity != domain.SeverityHigh {
 		t.Fatalf("a=%+v err=%v", a, err)
 	}
+	if limit, _ := got["options"].(map[string]any)["num_predict"].(float64); limit <= 0 {
+		t.Fatalf("no limit on the length of the answer: %v", got["options"])
+	}
 	if got["stream"] != false || got["format"] == nil {
 		t.Fatalf("request missing stream=false or format schema: %v", got)
+	}
+	if sources := citable(t, got["format"]); !slices.Equal(sources, []any{"ping"}) {
+		t.Fatalf("the model may cite %v, want only the collected ping", sources)
 	}
 	msgs := got["messages"].([]any)
 	if len(msgs) != 2 || !strings.Contains(msgs[0].(map[string]any)["content"].(string), "network incident analyst") {
 		t.Fatalf("system prompt not sent: %v", msgs)
+	}
+}
+
+func TestFilteredICMPIsNoFault(t *testing.T) {
+	silent := []domain.Evidence{ev("ping", domain.Down, ""), ev("route", domain.Down, "")}
+	for _, tt := range []struct {
+		name  string
+		rest  []domain.Evidence
+		icmp  domain.Health // what the model reads for ping and route
+		fault bool
+	}{
+		{"tcp healthy", []domain.Evidence{ev("tcp", domain.Healthy, ""), ev("l7", domain.Healthy, "")}, domain.Healthy, false},
+		{"tcp slow", []domain.Evidence{ev("tcp", domain.Degraded, "")}, domain.Healthy, true},
+		{"service down", []domain.Evidence{ev("tcp", domain.Healthy, ""), ev("l7", domain.Down, "")}, domain.Healthy, true},
+		{"tcp down", []domain.Evidence{ev("tcp", domain.Down, "")}, domain.Down, true},
+		{"no tcp check", nil, domain.Down, true},
+	} {
+		evidence := slices.Concat(silent, tt.rest)
+		prompt, err := userPrompt(AnalysisInput{Evidence: evidence})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got struct{ Evidence []promptEvidence }
+		if err := json.Unmarshal([]byte(prompt), &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.Evidence[0].Health != tt.icmp || got.Evidence[1].Health != tt.icmp || FaultFound(evidence) != tt.fault {
+			t.Errorf("%s: ping %s, route %s, fault %t", tt.name, got.Evidence[0].Health, got.Evidence[1].Health, FaultFound(evidence))
+		}
+		if evidence[0].Health != domain.Down {
+			t.Errorf("%s: the stored evidence was changed", tt.name)
+		}
+	}
+}
+
+func TestOllamaAnswerWithoutEnd(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		content, _ := json.Marshal(validJSON)
+		_, _ = w.Write([]byte(`{"message":{"content":` + string(content) + `},"done":true,"done_reason":"length"}`))
+	}))
+	defer srv.Close()
+	_, err := NewOllamaProvider(srv.URL, "m", time.Second).AnalyzeIncident(context.Background(), sampleInput())
+	if !errors.Is(err, ErrInvalidOutput) || !strings.Contains(err.Error(), "no end") {
+		t.Fatalf("err = %v", err)
 	}
 }
 
@@ -240,6 +313,15 @@ func TestRulesProvider(t *testing.T) {
 			"TLS certificate not accepted", domain.SeverityMedium},
 		{"bad certificate, packet loss", []domain.Evidence{ev("ping", domain.Degraded, `{"packet_loss_percent":18}`), ev("tcp", domain.Healthy, ""), ev("l7", domain.Degraded, `{"http_status":200,"certificate_error":"expired"}`)},
 			"Packet loss on the network path", domain.SeverityHigh},
+		{"slow service, icmp filtered", []domain.Evidence{ev("ping", domain.Down, `{"packet_loss_percent":100}`), ev("tcp", domain.Healthy, ""), ev("l7", domain.Degraded, `{"http_status":200,"slow":true}`)},
+			"Slow application response", domain.SeverityMedium},
+		{"slow service, slow network", []domain.Evidence{ev("ping", domain.Degraded, `{"packet_loss_percent":0}`), ev("tcp", domain.Degraded, ""), ev("l7", domain.Degraded, `{"http_status":200,"slow":true}`)},
+			"Slow application response", domain.SeverityMedium},
+		// Lost packets are sent again, which alone makes an answer slow.
+		{"slow service, packet loss", []domain.Evidence{ev("ping", domain.Degraded, `{"packet_loss_percent":18}`), ev("tcp", domain.Healthy, ""), ev("l7", domain.Degraded, `{"http_status":200,"slow":true}`)},
+			"Packet loss on the network path", domain.SeverityHigh},
+		{"slow service, bad certificate", []domain.Evidence{ev("ping", domain.Healthy, ""), ev("tcp", domain.Healthy, ""), ev("l7", domain.Degraded, `{"http_status":200,"slow":true,"certificate_error":"expired"}`)},
+			"TLS certificate not accepted", domain.SeverityMedium},
 		{"icmp filtered, service answers", []domain.Evidence{ev("ping", domain.Down, `{"packet_loss_percent":100}`), ev("tcp", domain.Healthy, ""), ev("l7", domain.Healthy, `{"http_status":200}`)},
 			"ICMP filtered; no connectivity fault detected", domain.SeverityLow},
 		// Slow but working TCP proves the host is reachable.

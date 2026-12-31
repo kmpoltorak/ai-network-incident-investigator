@@ -9,7 +9,7 @@ import (
 )
 
 // Scenarios supported by simulation mode.
-var Scenarios = []string{"healthy", "packet_loss", "dns_failure", "tcp_failure", "app_failure", "high_latency"}
+var Scenarios = []string{"healthy", "packet_loss", "dns_failure", "tcp_failure", "app_failure", "app_slow", "high_latency"}
 
 // simulatedTool returns fixed, realistic results for a scenario. It uses the
 // same result types as the real tools, so consumers cannot tell them apart.
@@ -80,14 +80,16 @@ func simulateTCP(scenario string, t Target) Result {
 
 // simulateL7 answers as a web service, whatever the port.
 func simulateL7(scenario string, t Target) Result {
-	r := L7Result{Host: t.Host, Port: t.Port, Protocol: "HTTPS", Answer: "200 OK", HTTPStatus: 200, TLSVersion: "TLS 1.3", ResponseMs: 38.2}
+	r := L7Result{Host: t.Host, Port: t.Port, Protocol: "HTTPS", Answer: "200 OK", HTTPStatus: 200, TLSVersion: "TLS 1.3", ResponseMs: 38.2, WaitMs: 9.7}
 	switch scenario {
 	case "packet_loss":
-		r.ResponseMs = 164.9
+		r.ResponseMs, r.WaitMs = 164.9, 61.4
 	case "app_failure":
 		r.Answer, r.HTTPStatus = "503 Service Unavailable", 503
+	case "app_slow":
+		r.ResponseMs, r.WaitMs = 5270.8, 5242.3
 	case "high_latency":
-		r.ResponseMs = 1190.4
+		r.ResponseMs, r.WaitMs = 1190.4, 397.6
 	}
 	return r.result()
 }

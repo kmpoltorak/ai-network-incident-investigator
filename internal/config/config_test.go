@@ -28,7 +28,7 @@ func TestLoadProviderDefaultModel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.LLMProvider != "ollama" || c.LLMModel != "llama3.2" {
+	if c.LLMProvider != "ollama" || c.LLMModel != "qwen2.5:3b" {
 		t.Fatalf("got provider=%s model=%s", c.LLMProvider, c.LLMModel)
 	}
 }

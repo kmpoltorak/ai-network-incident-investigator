@@ -25,10 +25,14 @@ var evalCases = []struct {
 		[]string{"tcp", "port", "connect", "reachab"}},
 	{"app_failure", domain.Incident{ID: "e6", Title: "Customers get an error page in the shop", TargetHost: "shop.example.com", TargetPort: 443},
 		[]string{"application", "service", "http", "503"}},
+	{"app_slow", domain.Incident{ID: "e7", Title: "Orders page takes forever to open", TargetHost: "orders.example.com", TargetPort: 443},
+		[]string{"slow", "response time", "performance", "application"}},
 	{"high_latency", domain.Incident{ID: "e4", Title: "ERP is very slow from the Krakow office", TargetHost: "erp.corp.example.com", TargetPort: 443},
-		[]string{"latency", "slow", "delay"}},
+		[]string{"latency", "network", "delay"}},
 	{"healthy", domain.Incident{ID: "e5", Title: "User reports the portal is down", TargetHost: "portal.corp.example.com", TargetPort: 443},
 		[]string{"no network", "not network", "no fault", "application"}},
+	{"healthy", domain.Incident{ID: "e8", Title: "Nobody can log in, the service refuses connections", TargetHost: "login.example.com", TargetPort: 443},
+		[]string{"no network", "not network", "no fault"}},
 }
 
 func matchesKeywords(rootCause string, keywords []string) bool {

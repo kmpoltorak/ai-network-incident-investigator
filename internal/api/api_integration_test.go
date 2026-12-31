@@ -103,7 +103,7 @@ func TestIntegrationFailedAnalysisIsStoredWithoutReport(t *testing.T) {
 	}
 	id := out["id"].(string)
 
-	resp, out = do(t, "POST", srv.URL+"/api/v1/incidents/"+id+"/investigate", "")
+	resp, out = do(t, "POST", srv.URL+"/api/v1/incidents/"+id+"/investigate", `{"scenario":"packet_loss"}`)
 	if resp.StatusCode != http.StatusBadGateway {
 		t.Fatalf("investigate: %d %v", resp.StatusCode, out)
 	}
